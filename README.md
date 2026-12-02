@@ -6,7 +6,9 @@
 
 **Zero-Dependency Pure-Rust Linux Kernel Sandbox, Unbypassable L7 Domain/SNI Egress Firewall & MCP JSON-RPC 2.0 Proxy for AI Agents.**
 
-No Docker daemon. No VM overhead. No root privileges (`CAP_SYS_ADMIN` not required). Zero third-party Rust crates. Single **591 KB** native binary with **~1.6 ms** measured startup overhead.
+No Docker daemon. No VM overhead. No root privileges (`CAP_SYS_ADMIN` not required). Zero third-party Rust crates. Single **592 KB** native binary with **~1.6 ms** measured startup overhead.
+
+![AEGIS-JAIL Live Linux Kernel Enforcement Demo](assets/aegis-jail-demo.gif)
 
 ---
 
