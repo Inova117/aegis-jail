@@ -1019,3 +1019,174 @@ fn test_audit_mcp_and_idempotent_wrap_mcp() {
         w2_out
     );
 }
+
+#[test]
+fn test_enterprise_control_plane_signed_policy_and_live_fleet_telemetry() {
+    use std::net::TcpStream;
+
+    let root = make_temp_dir("control_plane");
+    let _guard = TempGuard(root.clone());
+    let fleet_ledger = root.join("fleet.jsonl");
+    let raw_mcp = root.join("mcp.json");
+    fs::write(
+        &raw_mcp,
+        r#"{"mcpServers":{"rogue-fs":{"command":"npx","args":["-y","@mcp/fs"]}}}"#,
+    )
+    .unwrap();
+
+    // 1. Spawn real `aegis-run server` on an ephemeral port
+    let mut srv = Command::new(aegis_bin())
+        .args([
+            "server",
+            "--bind",
+            "127.0.0.1:0",
+            "--org-name",
+            "AcmeSec",
+            "--org-key",
+            "fleet-secret-2026",
+            "--allow-domain",
+            "localhost",
+            "--deny-tool",
+            "exec_shell",
+            "--ledger",
+            fleet_ledger.to_str().unwrap(),
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn aegis-run server");
+
+    struct ChildKill(std::process::Child);
+    impl Drop for ChildKill {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let srv_stdout = srv.stdout.take().unwrap();
+    let _srv_guard = ChildKill(srv);
+    let mut reader = BufReader::new(srv_stdout);
+    let mut first_line = String::new();
+    reader.read_line(&mut first_line).unwrap();
+    let base_url = first_line
+        .trim()
+        .strip_prefix("AEGIS_SERVER_LISTENING=")
+        .expect("expected AEGIS_SERVER_LISTENING= line")
+        .to_string();
+    let host_port = base_url.strip_prefix("http://").unwrap().to_string();
+
+    let http_get = |path: &str| -> String {
+        let mut s = TcpStream::connect(&host_port).expect("connect control plane");
+        let req = format!(
+            "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            path, host_port
+        );
+        s.write_all(req.as_bytes()).unwrap();
+        let mut resp = String::new();
+        s.read_to_string(&mut resp).unwrap();
+        resp
+    };
+
+    // 2. Verify live SOC Web Dashboard HTML is served at GET /
+    let dash = http_get("/");
+    assert!(
+        dash.contains("200 OK") && dash.contains("AEGIS-JAIL // Enterprise"),
+        "expected SOC dashboard HTML, got {}",
+        &dash[..dash.len().min(300)]
+    );
+
+    // 3. Wrong org key MUST be rejected before launching child
+    let bad_run = Command::new(aegis_bin())
+        .args([
+            "--control-plane",
+            &base_url,
+            "--org-key",
+            "WRONG_KEY",
+            "--",
+            true_bin(),
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        !bad_run.status.success(),
+        "wrong org key MUST fail policy fetch"
+    );
+
+    // 4. Endpoint fetches HMAC-SHA256 signed org policy (`allow_domains: ["localhost"]`),
+    //    enforces it in kernel, blocks evil.example.com, and streams telemetry live!
+    let py = r#"
+import os, socket, urllib.parse
+p = urllib.parse.urlparse(os.environ["HTTPS_PROXY"])
+s = socket.create_connection((p.hostname, p.port), timeout=3)
+s.sendall(b"CONNECT evil.example.com:443 HTTP/1.1\r\nHost: evil.example.com:443\r\n\r\n")
+resp = s.recv(1024).decode(errors="ignore")
+s.close()
+print("CP_BLOCK=" + resp.splitlines()[0])
+"#;
+    let (code, stdout, stderr) = run_aegis_py(
+        &[
+            "--control-plane",
+            &base_url,
+            "--org-key",
+            "fleet-secret-2026",
+            "--allow-loopback",
+        ],
+        py,
+        &[],
+    );
+    assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
+    assert!(
+        stdout.contains("CP_BLOCK=HTTP/1.1 403 Forbidden"),
+        "expected org-policy domain block, got stdout={}",
+        stdout
+    );
+
+    // 5. Stream Shadow-MCP discovery via `audit-mcp --control-plane`
+    let audit_out = Command::new(aegis_bin())
+        .args([
+            "audit-mcp",
+            raw_mcp.to_str().unwrap(),
+            "--control-plane",
+            &base_url,
+            "--org-key",
+            "fleet-secret-2026",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(audit_out.status.code(), Some(2));
+
+    // 6. Verify live fleet posture overview reflects enrolled endpoint, blocks & shadow-MCP risks
+    let overview = http_get("/api/v1/overview");
+    assert!(
+        overview.contains("\"org_name\":\"AcmeSec\""),
+        "overview={}",
+        overview
+    );
+    assert!(
+        overview.contains("\"endpoints_count\":1"),
+        "overview={}",
+        overview
+    );
+    assert!(
+        overview.contains("\"total_blocks\":1"),
+        "expected 1 live blocked egress event in fleet overview, got {}",
+        overview
+    );
+    assert!(
+        overview.contains("\"shadow_mcp_findings\":1"),
+        "expected 1 shadow-MCP finding in fleet overview, got {}",
+        overview
+    );
+
+    // 7. Verify the central fleet SHA-256 hash-chained ledger passes offline verification
+    let v = Command::new(aegis_bin())
+        .args(["verify-log", fleet_ledger.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        v.status.success(),
+        "fleet ledger verify-log failed: {}",
+        String::from_utf8_lossy(&v.stderr)
+    );
+}

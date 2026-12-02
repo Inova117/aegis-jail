@@ -49,6 +49,8 @@ pub struct SandboxPolicy {
     pub allow_tools: Vec<String>,
     pub deny_tools: Vec<String>,
     pub audit_log: Option<PathBuf>,
+    pub control_plane_url: Option<String>,
+    pub org_key: Option<String>,
     pub command: Vec<String>,
 }
 
@@ -72,6 +74,8 @@ impl Default for SandboxPolicy {
             allow_tools: Vec::new(),
             deny_tools: Vec::new(),
             audit_log: None,
+            control_plane_url: None,
+            org_key: None,
             command: Vec::new(),
         }
     }

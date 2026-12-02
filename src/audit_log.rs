@@ -1,8 +1,8 @@
 //! Pure-Rust FIPS 180-4 SHA-256 Hash-Chained Tamper-Evident Audit Ledger.
 //!
-//! Zero external crates. Every sandbox launch and MCP firewall decision is
-//! appended atomically as a JSONL record chained to `prev_hash`. Any 1-byte
-//! modification anywhere in the log invalidates `verify_log_file()`.
+//! Zero external crates. Every sandbox launch, L7 egress block, and MCP firewall decision is
+//! appended atomically as a JSONL record chained to `prev_hash`. Any 1-byte modification
+//! anywhere in the log invalidates `verify_log_file()`.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -23,7 +23,7 @@ const K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-pub fn sha256_hex(data: &[u8]) -> String {
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19,
@@ -82,10 +82,19 @@ pub fn sha256_hex(data: &[u8]) -> String {
         }
     }
 
+    let mut raw = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        raw[i * 4..(i + 1) * 4].copy_from_slice(&word.to_be_bytes());
+    }
+    raw
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let raw = sha256_bytes(data);
     let mut out = String::with_capacity(64);
-    for word in h {
+    for b in raw {
         use std::fmt::Write;
-        let _ = write!(&mut out, "{:08x}", word);
+        let _ = write!(&mut out, "{:02x}", b);
     }
     out
 }
@@ -115,12 +124,27 @@ struct LedgerState {
     file: Option<File>,
 }
 
+#[derive(Clone)]
+pub struct TelemetrySink {
+    pub url: String,
+    pub org_key: String,
+    pub endpoint_id: String,
+}
+
 pub struct AuditLogger {
     state: Mutex<LedgerState>,
+    telemetry: Option<TelemetrySink>,
 }
 
 impl AuditLogger {
     pub fn new(path: Option<&Path>) -> Result<Self, String> {
+        Self::with_telemetry(path, None)
+    }
+
+    pub fn with_telemetry(
+        path: Option<&Path>,
+        telemetry: Option<TelemetrySink>,
+    ) -> Result<Self, String> {
         let mut index = 0u64;
         let mut prev_hash = GENESIS_HASH.to_string();
 
@@ -148,6 +172,7 @@ impl AuditLogger {
                     prev_hash,
                     file: Some(file),
                 }),
+                telemetry,
             });
         }
 
@@ -157,34 +182,55 @@ impl AuditLogger {
                 prev_hash,
                 file: None,
             }),
+            telemetry,
         })
     }
 
     pub fn record(&self, event: &str, verdict: &str, subject: &str, detail: &str) -> String {
-        let mut st = self.state.lock().unwrap();
-        let ts_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        let core = format!(
-            "{{\"index\":{},\"ts_ns\":{},\"event\":\"{}\",\"verdict\":\"{}\",\"subject\":\"{}\",\"detail\":\"{}\",\"prev_hash\":\"{}\"}}",
-            st.index,
-            ts_ns,
-            json_escape(event),
-            json_escape(verdict),
-            json_escape(subject),
-            json_escape(detail),
-            st.prev_hash
-        );
-        let entry_hash = sha256_hex(core.as_bytes());
-        let line = format!("{{\"core\":{},\"entry_hash\":\"{}\"}}\n", core, entry_hash);
-        if let Some(ref mut f) = st.file {
-            let _ = f.write_all(line.as_bytes());
-            let _ = f.flush();
+        let entry_hash = {
+            let mut st = self.state.lock().unwrap();
+            let ts_ns = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let core = format!(
+                "{{\"index\":{},\"ts_ns\":{},\"event\":\"{}\",\"verdict\":\"{}\",\"subject\":\"{}\",\"detail\":\"{}\",\"prev_hash\":\"{}\"}}",
+                st.index,
+                ts_ns,
+                json_escape(event),
+                json_escape(verdict),
+                json_escape(subject),
+                json_escape(detail),
+                st.prev_hash
+            );
+            let entry_hash = sha256_hex(core.as_bytes());
+            let line = format!("{{\"core\":{},\"entry_hash\":\"{}\"}}\n", core, entry_hash);
+            if let Some(ref mut f) = st.file {
+                let _ = f.write_all(line.as_bytes());
+                let _ = f.flush();
+            }
+            st.index += 1;
+            st.prev_hash = entry_hash.clone();
+            entry_hash
+        };
+
+        if let Some(ref sink) = self.telemetry {
+            let _ = crate::control_plane::push_telemetry_event(
+                &sink.url,
+                &sink.org_key,
+                &sink.endpoint_id,
+                event,
+                verdict,
+                subject,
+                detail,
+            );
         }
-        st.index += 1;
-        st.prev_hash = entry_hash.clone();
+
         entry_hash
+    }
+
+    pub fn head_hash(&self) -> String {
+        self.state.lock().unwrap().prev_hash.clone()
     }
 }
 
@@ -196,45 +242,44 @@ fn extract_json_str(line: &str, key: &str) -> Option<String> {
     Some(rest[..end].to_string())
 }
 
-/// Independently verify every SHA-256 hash & chain link in a persisted audit JSONL file.
+/// Offline cryptographic verifier for an `aegis-run` SHA-256 hash-chained JSONL audit log.
 pub fn verify_log_file(path: &Path) -> Result<(usize, String), String> {
-    let f = File::open(path).map_err(|e| format!("Cannot open {}: {}", path.display(), e))?;
+    let f = File::open(path).map_err(|e| format!("Failed opening {}: {}", path.display(), e))?;
     let mut expected_prev = GENESIS_HASH.to_string();
     let mut count = 0usize;
 
     for (line_no, line_res) in BufReader::new(f).lines().enumerate() {
-        let line = line_res.map_err(|e| format!("read error at line {}: {}", line_no + 1, e))?;
+        let line = line_res.map_err(|e| format!("Read error at line {}: {}", line_no + 1, e))?;
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
         }
-        let core_prefix = "{\"core\":";
-        let hash_sep = ",\"entry_hash\":\"";
-        if !trimmed.starts_with(core_prefix) {
-            return Err(format!("Malformed entry at line {}", line_no + 1));
-        }
-        let sep_idx = trimmed
-            .rfind(hash_sep)
-            .ok_or_else(|| format!("Missing entry_hash at line {}", line_no + 1))?;
-        let core_json = &trimmed[core_prefix.len()..sep_idx];
-        let hash_tail = &trimmed[sep_idx + hash_sep.len()..];
-        let claimed_hash = hash_tail
-            .strip_suffix("\"}")
-            .ok_or_else(|| format!("Malformed entry_hash suffix at line {}", line_no + 1))?;
-
-        let prev_in_core = extract_json_str(core_json, "prev_hash")
+        let core_start = trimmed
+            .find("\"core\":")
+            .ok_or_else(|| format!("Malformed entry at line {}: missing core", line_no + 1))?
+            + 7;
+        let hash_marker = trimmed.rfind(",\"entry_hash\":\"").ok_or_else(|| {
+            format!(
+                "Malformed entry at line {}: missing entry_hash",
+                line_no + 1
+            )
+        })?;
+        let core_slice = &trimmed[core_start..hash_marker];
+        let claimed_hash = extract_json_str(&trimmed[hash_marker..], "entry_hash")
+            .ok_or_else(|| format!("Malformed entry_hash at line {}", line_no + 1))?;
+        let claimed_prev = extract_json_str(core_slice, "prev_hash")
             .ok_or_else(|| format!("Missing prev_hash at line {}", line_no + 1))?;
-        if prev_in_core != expected_prev {
+
+        if claimed_prev != expected_prev {
             return Err(format!(
-                "Hash chain break at entry {} (line {}): expected prev_hash {}, got {}",
+                "TAMPER DETECTED at entry {} (line {}): prev_hash {} != expected {}",
                 count,
                 line_no + 1,
-                expected_prev,
-                prev_in_core
+                claimed_prev,
+                expected_prev
             ));
         }
-
-        let recomputed = sha256_hex(core_json.as_bytes());
+        let recomputed = sha256_hex(core_slice.as_bytes());
         if recomputed != claimed_hash {
             return Err(format!(
                 "TAMPER DETECTED at entry {} (line {}): recomputed SHA-256 {} != claimed {}",
@@ -244,6 +289,7 @@ pub fn verify_log_file(path: &Path) -> Result<(usize, String), String> {
                 claimed_hash
             ));
         }
+
         expected_prev = recomputed;
         count += 1;
     }

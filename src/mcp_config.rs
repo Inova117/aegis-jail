@@ -441,7 +441,11 @@ fn discover_default_mcp_configs() -> Vec<PathBuf> {
 }
 
 /// Audit one MCP config file (or auto-discovered configs) and report unsandboxed exposure.
-pub fn run_audit_mcp(path: Option<&Path>) -> Result<i32, String> {
+/// When `control_plane` is provided (`(url, org_key)`), streams Shadow-MCP discovery telemetry live.
+pub fn run_audit_mcp(
+    path: Option<&Path>,
+    control_plane: Option<(&str, &str)>,
+) -> Result<i32, String> {
     let paths: Vec<PathBuf> = match path {
         Some(p) => vec![p.to_path_buf()],
         None => {
@@ -518,10 +522,34 @@ pub fn run_audit_mcp(path: Option<&Path>) -> Result<i32, String> {
 
             if wrapped {
                 println!("  [PROTECTED]   {} -> wrapped by aegis-run", name);
+                if let Some((cp_url, org_key)) = control_plane {
+                    let ep = crate::control_plane::local_endpoint_id();
+                    let _ = crate::control_plane::push_telemetry_event(
+                        cp_url,
+                        org_key,
+                        &ep,
+                        "SHADOW_MCP_DISCOVERY",
+                        "PROTECTED",
+                        name,
+                        &format!("config={} wrapped_by_aegis", cfg_path.display()),
+                    );
+                }
             } else {
                 println!("  [HIGH RISK]   {} -> command='{}'", name, cmd);
                 for f in &findings {
                     println!("                - {}", f);
+                }
+                if let Some((cp_url, org_key)) = control_plane {
+                    let ep = crate::control_plane::local_endpoint_id();
+                    let _ = crate::control_plane::push_telemetry_event(
+                        cp_url,
+                        org_key,
+                        &ep,
+                        "SHADOW_MCP_DISCOVERY",
+                        "HIGH_RISK",
+                        name,
+                        &format!("cmd={} findings={}", cmd, findings.join("; ")),
+                    );
                 }
             }
         }

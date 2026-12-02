@@ -137,7 +137,36 @@ Idempotently wrap every local stdio MCP server with kernel isolation + MCP firew
   --in-place
 ```
 
-### 4. Offline Cryptographic Audit Log Verification
+### 5. Enterprise Control Plane & Live SOC Dashboard (`aegis-run server`)
+
+Run a self-hosted, zero-dependency Control Plane to push **HMAC-SHA256 signed org policies** and aggregate live kernel blocks + Shadow-MCP discoveries across your developer fleet:
+
+```bash
+# Start the Enterprise Control Plane + live SOC Web Dashboard
+./target/release/aegis-run server \
+  --bind 127.0.0.1:8787 \
+  --org-name "Acme Security" \
+  --org-key "org-secret-key" \
+  --allow-domain api.github.com,*.anthropic.com \
+  --deny-tool exec_shell \
+  --ledger ./fleet-ledger.jsonl
+
+# Any endpoint verifies the HMAC-SHA256 policy signature & streams telemetry live
+./target/release/aegis-run \
+  --control-plane http://127.0.0.1:8787 \
+  --org-key "org-secret-key" \
+  --allow-read ./workspace \
+  -- /usr/bin/python3 agent.py
+
+# Stream Shadow-MCP risk discovery from developer laptops straight into the SOC dashboard
+./target/release/aegis-run audit-mcp ~/.cursor/mcp.json \
+  --control-plane http://127.0.0.1:8787 \
+  --org-key "org-secret-key"
+```
+
+Open `http://127.0.0.1:8787/` for the live fleet dashboard, signed policy editor, and 1-click SOC2 SHA-256 ledger export.
+
+### 6. Offline Cryptographic Audit Log Verification
 
 Every sandbox launch, L7 egress decision, TLS SNI mismatch, and MCP firewall block is recorded in a FIPS 180-4 SHA-256 hash-chained JSONL log. Altering 1 byte breaks verification:
 

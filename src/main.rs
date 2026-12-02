@@ -3,18 +3,21 @@
 //! L7 Domain/SNI Egress Proxy & MCP JSON-RPC 2.0 Firewall for AI Agents.
 
 mod audit_log;
+mod control_plane;
 mod egress_proxy;
 mod kernel;
 mod mcp_config;
 mod mcp_firewall;
 mod policy;
 mod runner;
+mod server;
 
 use std::env;
 use std::path::PathBuf;
 use std::process;
 
 use audit_log::verify_log_file;
+use control_plane::OrgPolicyBundle;
 #[cfg(target_os = "linux")]
 use kernel::landlock::probe_abi_version;
 #[cfg(target_os = "macos")]
@@ -22,6 +25,7 @@ use kernel::macos_seatbelt::is_seatbelt_available;
 use mcp_config::{run_audit_mcp, run_wrap_mcp, WrapMcpOptions};
 use policy::SandboxPolicy;
 use runner::execute_sandboxed;
+use server::{run_control_plane_server, ServerConfig};
 
 fn print_usage() {
     eprintln!(
@@ -31,8 +35,9 @@ USAGE:
   aegis-run [OPTIONS] -- <COMMAND> [ARGS...]
   aegis-run probe
   aegis-run verify-log <AUDIT_LOG.jsonl>
-  aegis-run audit-mcp [MCP_CONFIG.json]
+  aegis-run audit-mcp [MCP_CONFIG.json] [--control-plane URL --org-key KEY]
   aegis-run wrap-mcp <MCP_CONFIG.json> [WRAP_OPTIONS]
+  aegis-run server [--bind 127.0.0.1:8787] --org-key <KEY> [--org-name ORG] [--ledger FILE]
 
 KERNEL ISOLATION OPTIONS (Zero Root Required):
   --allow-read <PATH>       Grant kernel Landlock read-only access to PATH (repeatable)
@@ -267,6 +272,121 @@ fn cmd_wrap_mcp(args: &[String]) -> i32 {
     }
 }
 
+fn cmd_audit_mcp(args: &[String]) -> i32 {
+    let mut target: Option<PathBuf> = None;
+    let mut cp_url: Option<String> = None;
+    let mut org_key: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--control-plane" => {
+                i += 1;
+                cp_url = Some(args.get(i).expect("--control-plane needs URL").clone());
+            }
+            "--org-key" => {
+                i += 1;
+                org_key = Some(args.get(i).expect("--org-key needs KEY").clone());
+            }
+            other if !other.starts_with('-') => {
+                target = Some(PathBuf::from(other));
+            }
+            other => {
+                eprintln!("Unknown audit-mcp option: {}", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+    let resolved_key = org_key.or_else(|| env::var("AEGIS_ORG_KEY").ok());
+    let cp_pair = match (&cp_url, &resolved_key) {
+        (Some(u), Some(k)) => Some((u.as_str(), k.as_str())),
+        _ => None,
+    };
+    match run_audit_mcp(target.as_deref(), cp_pair) {
+        Ok(code) => code,
+        Err(err) => {
+            eprintln!("aegis-run audit-mcp error: {}", err);
+            1
+        }
+    }
+}
+
+fn cmd_server(args: &[String]) -> i32 {
+    let mut bind_addr = "127.0.0.1:8787".to_string();
+    let mut org_name = "AEGIS Enterprise".to_string();
+    let mut org_key = env::var("AEGIS_ORG_KEY").unwrap_or_else(|_| "aegis-dev-org-key".to_string());
+    let mut ledger_path: Option<PathBuf> = None;
+    let mut allow_domains: Vec<String> = Vec::new();
+    let mut deny_tools: Vec<String> = Vec::new();
+    let mut enforce_deny_net = false;
+    let mut require_mcp_firewall = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--bind" => {
+                i += 1;
+                bind_addr = args.get(i).expect("--bind needs HOST:PORT").clone();
+            }
+            "--org-name" => {
+                i += 1;
+                org_name = args.get(i).expect("--org-name needs NAME").clone();
+            }
+            "--org-key" => {
+                i += 1;
+                org_key = args.get(i).expect("--org-key needs KEY").clone();
+            }
+            "--ledger" => {
+                i += 1;
+                ledger_path = Some(PathBuf::from(args.get(i).expect("--ledger needs FILE")));
+            }
+            "--allow-domain" => {
+                i += 1;
+                let raw = args.get(i).expect("--allow-domain needs DOMAIN");
+                for part in raw.split(',') {
+                    let t = part.trim();
+                    if !t.is_empty() {
+                        allow_domains.push(t.to_string());
+                    }
+                }
+            }
+            "--deny-tool" => {
+                i += 1;
+                deny_tools.push(args.get(i).expect("--deny-tool needs NAME").clone());
+            }
+            "--deny-net" => enforce_deny_net = true,
+            "--require-mcp-firewall" => require_mcp_firewall = true,
+            other => {
+                eprintln!("Unknown server option: {}", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    let cfg = ServerConfig {
+        bind_addr,
+        org_name: org_name.clone(),
+        org_key,
+        ledger_path,
+        initial_policy: OrgPolicyBundle {
+            org_name,
+            policy_version: "v1".to_string(),
+            enforce_deny_net,
+            allow_domains,
+            deny_tools,
+            require_mcp_firewall,
+        },
+    };
+    match run_control_plane_server(cfg) {
+        Ok(()) => 0,
+        Err(err) => {
+            eprintln!("aegis-run server error: {}", err);
+            1
+        }
+    }
+}
+
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
@@ -300,18 +420,15 @@ fn main() {
     }
 
     if args[0] == "audit-mcp" {
-        let target = args.get(1).map(PathBuf::from);
-        match run_audit_mcp(target.as_deref()) {
-            Ok(code) => process::exit(code),
-            Err(err) => {
-                eprintln!("aegis-run audit-mcp error: {}", err);
-                process::exit(1);
-            }
-        }
+        process::exit(cmd_audit_mcp(&args[1..]));
     }
 
     if args[0] == "wrap-mcp" {
         process::exit(cmd_wrap_mcp(&args[1..]));
+    }
+
+    if args[0] == "server" {
+        process::exit(cmd_server(&args[1..]));
     }
 
     let mut pol = SandboxPolicy::default();
@@ -412,6 +529,15 @@ fn main() {
             "--audit-log" => {
                 i += 1;
                 pol.audit_log = Some(PathBuf::from(args.get(i).expect("--audit-log needs FILE")));
+            }
+            "--control-plane" => {
+                i += 1;
+                pol.control_plane_url =
+                    Some(args.get(i).expect("--control-plane needs URL").clone());
+            }
+            "--org-key" => {
+                i += 1;
+                pol.org_key = Some(args.get(i).expect("--org-key needs KEY").clone());
             }
             other => {
                 eprintln!("Unknown option: {} (use `--` before command)", other);

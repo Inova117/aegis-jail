@@ -17,7 +17,8 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
 
-use crate::audit_log::AuditLogger;
+use crate::audit_log::{AuditLogger, TelemetrySink};
+use crate::control_plane::{fetch_verified_policy, local_endpoint_id};
 use crate::egress_proxy::{start_egress_proxy, EgressProxyConfig};
 #[cfg(target_os = "linux")]
 use crate::kernel::landlock::enforce_landlock;
@@ -31,12 +32,54 @@ use crate::kernel::seccomp::{enforce_seccomp, SeccompNetMode};
 use crate::mcp_firewall::{McpFirewall, McpFirewallConfig};
 use crate::policy::SandboxPolicy;
 
-pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
-    if policy.command.is_empty() {
+pub fn execute_sandboxed(policy_in: &SandboxPolicy) -> Result<i32, String> {
+    if policy_in.command.is_empty() {
         return Err("No command specified after `--`".to_string());
     }
 
-    let audit = Arc::new(AuditLogger::new(policy.audit_log.as_deref())?);
+    let mut effective = policy_in.clone();
+    let telemetry_sink = if let Some(ref cp_url) = effective.control_plane_url {
+        let org_key = effective
+            .org_key
+            .clone()
+            .or_else(|| env::var("AEGIS_ORG_KEY").ok())
+            .ok_or_else(|| {
+                "--control-plane requires --org-key <KEY> (or AEGIS_ORG_KEY env var)".to_string()
+            })?;
+
+        // Cryptographically verify HMAC-SHA256 signed org policy BEFORE launching child!
+        let org_pol = fetch_verified_policy(cp_url, &org_key)?;
+        if org_pol.enforce_deny_net {
+            effective.deny_net = true;
+        }
+        if org_pol.require_mcp_firewall {
+            effective.mcp_firewall = true;
+        }
+        for d in org_pol.allow_domains {
+            if !effective.allow_domains.contains(&d) {
+                effective.allow_domains.push(d);
+            }
+        }
+        for t in org_pol.deny_tools {
+            if !effective.deny_tools.contains(&t) {
+                effective.deny_tools.push(t);
+            }
+        }
+
+        Some(TelemetrySink {
+            url: cp_url.clone(),
+            org_key,
+            endpoint_id: local_endpoint_id(),
+        })
+    } else {
+        None
+    };
+
+    let policy = &effective;
+    let audit = Arc::new(AuditLogger::with_telemetry(
+        policy.audit_log.as_deref(),
+        telemetry_sink,
+    )?);
     let prog = &policy.command[0];
     let args = &policy.command[1..];
 
