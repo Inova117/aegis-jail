@@ -41,6 +41,7 @@ pub struct SandboxPolicy {
     pub allow_loopback: bool,
     pub enforce_landlock: bool,
     pub enforce_seccomp: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub enforce_ipc_scope: bool,
     pub clean_env: bool,
     pub pass_env: Vec<String>,
