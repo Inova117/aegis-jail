@@ -76,7 +76,7 @@ pub fn build_sbpl_profile(cfg: &SeatbeltConfig) -> String {
         "/Library/Frameworks",
         "/Library/Preferences",
         "/Library/Apple",
-        "/Library/Developer/CommandLineTools",
+        "/Library/Developer",
         "/private/etc",
         "/etc",
         "/private/var/db",
@@ -86,6 +86,7 @@ pub fn build_sbpl_profile(cfg: &SeatbeltConfig) -> String {
     ] {
         sb.push_str(&format!("  (subpath \"{}\")\n", sys_dir));
     }
+    sb.push_str("  (regex #\"^/Applications/Xcode\")\n");
     sb.push_str("  (literal \"/\"))\n\n");
 
     // Standard safe device writes (/dev/null, /dev/zero, /dev/tty)

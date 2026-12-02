@@ -10,6 +10,7 @@ jobs:
   kernel-verification:
     name: Live Kernel Tests (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:

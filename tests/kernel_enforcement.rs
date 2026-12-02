@@ -644,21 +644,36 @@ fn test_l7_domain_proxy_unbypassable_kernel_lock_and_http_allow_block() {
     let _guard = TempGuard(root.clone());
     let audit_path = root.join("egress_audit.jsonl");
 
-    // Start a real local HTTP upstream server on an ephemeral port
+    // Start a real local HTTP upstream server on an ephemeral port (non-blocking with timeout!)
     let upstream = TcpListener::bind("127.0.0.1:0").expect("bind upstream http");
+    upstream.set_nonblocking(true).unwrap();
     let srv_port = upstream.local_addr().unwrap().port();
+    let stop_srv = Arc::new(AtomicBool::new(false));
+    let stop_srv_bg = Arc::clone(&stop_srv);
     let srv_thread = thread::spawn(move || {
-        if let Ok((mut stream, _)) = upstream.accept() {
-            let mut buf = [0u8; 2048];
-            let _ = stream.read(&mut buf);
-            let body = "AEGIS_L7_HTTP_ALLOWED";
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            let _ = stream.write_all(resp.as_bytes());
-            let _ = stream.flush();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !stop_srv_bg.load(Ordering::Relaxed) && Instant::now() < deadline {
+            match upstream.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                    let mut buf = [0u8; 2048];
+                    let _ = stream.read(&mut buf);
+                    let body = "AEGIS_L7_HTTP_ALLOWED";
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
+                    break;
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
         }
     });
 
@@ -721,6 +736,7 @@ except urllib.error.HTTPError as e:
         &py,
         &[],
     );
+    stop_srv.store(true, Ordering::Relaxed);
     let _ = srv_thread.join();
 
     assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
@@ -810,20 +826,33 @@ fn test_l7_proxy_detects_tls_client_hello_sni_spoofing() {
 
     // Upstream sentinel: records whether spoofed connection EVER touched upstream vs valid SNI
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind sentinel");
+    listener.set_nonblocking(true).unwrap();
     let sentinel_port = listener.local_addr().unwrap().port();
     let got_valid = Arc::new(AtomicBool::new(false));
     let got_valid_bg = Arc::clone(&got_valid);
+    let stop_sentinel = Arc::new(AtomicBool::new(false));
+    let stop_sentinel_bg = Arc::clone(&stop_sentinel);
 
     let srv = thread::spawn(move || {
-        let _ = listener.set_nonblocking(false);
-        if let Ok((mut stream, _)) = listener.accept() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
-            let mut buf = [0u8; 1024];
-            if let Ok(n) = stream.read(&mut buf) {
-                if n > 0 && buf[0] == 0x16 {
-                    got_valid_bg.store(true, Ordering::Relaxed);
-                    let _ = stream.write_all(b"SENTINEL_SAW_VALID_TLS");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !stop_sentinel_bg.load(Ordering::Relaxed) && Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                    let mut buf = [0u8; 1024];
+                    if let Ok(n) = stream.read(&mut buf) {
+                        if n > 0 && buf[0] == 0x16 {
+                            got_valid_bg.store(true, Ordering::Relaxed);
+                            let _ = stream.write_all(b"SENTINEL_SAW_VALID_TLS");
+                        }
+                    }
+                    break;
                 }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
             }
         }
     });
@@ -890,6 +919,7 @@ print("VALID_SNI_REPLY=" + reply2)
         &py,
         &[],
     );
+    stop_sentinel.store(true, Ordering::Relaxed);
     let _ = srv.join();
 
     assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
