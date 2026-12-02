@@ -80,6 +80,7 @@ fn run_aegis_py(args: &[&str], py_code: &str, envs: &[(&str, &str)]) -> (i32, St
     cmd.args(args);
     cmd.arg("--");
     cmd.arg(python_bin());
+    cmd.arg("-I");
     cmd.arg("-c");
     cmd.arg(py_code);
     for (k, v) in envs {
