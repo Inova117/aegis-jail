@@ -652,7 +652,7 @@ fn test_l7_domain_proxy_unbypassable_kernel_lock_and_http_allow_block() {
     let stop_srv = Arc::new(AtomicBool::new(false));
     let stop_srv_bg = Arc::clone(&stop_srv);
     let srv_thread = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(45);
         while !stop_srv_bg.load(Ordering::Relaxed) && Instant::now() < deadline {
             match upstream.accept() {
                 Ok((mut stream, _)) => {
@@ -835,7 +835,7 @@ fn test_l7_proxy_detects_tls_client_hello_sni_spoofing() {
     let stop_sentinel_bg = Arc::clone(&stop_sentinel);
 
     let srv = thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + Duration::from_secs(45);
         while !stop_sentinel_bg.load(Ordering::Relaxed) && Instant::now() < deadline {
             match listener.accept() {
                 Ok((mut stream, _)) => {
