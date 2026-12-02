@@ -1,0 +1,21 @@
+[package]
+name = "aegis-jail"
+version = "2.0.0"
+edition = "2021"
+description = "Zero-dependency pure-Rust Linux kernel sandbox (Landlock LSM + Seccomp-BPF + UserNS), unbypassable L7 domain/SNI egress firewall, and streaming MCP JSON-RPC 2.0 proxy for AI agents."
+license = "Apache-2.0"
+repository = "https://github.com/Inova117/aegis-jail"
+homepage = "https://github.com/Inova117/aegis-jail"
+readme = "README.md"
+keywords = ["sandbox", "landlock", "seccomp", "mcp", "security"]
+categories = ["command-line-utilities", "os::linux-apis", "network-programming"]
+
+[[bin]]
+name = "aegis-run"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true

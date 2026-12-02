@@ -1,0 +1,52 @@
+name: CI — Live Linux Kernel Enforcement
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  kernel-verification:
+    name: Build, Lint & Live Kernel Tests (Ubuntu 24.04 x86_64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Inspect host Linux kernel & LSM stack
+        run: |
+          uname -a
+          cat /sys/kernel/security/lsm || true
+
+      - name: Check formatting (rustfmt)
+        run: cargo fmt --check
+
+      - name: Lint (clippy -D warnings)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Verify zero external crate dependencies
+        run: |
+          if grep -q '^\[dependencies\]' Cargo.toml; then
+            echo "ERROR: Cargo.toml must have zero external dependencies!"
+            exit 1
+          fi
+          echo "Verified: 0 external crates."
+
+      - name: Build release binary (LTO + strip)
+        run: |
+          cargo build --release
+          ls -lh target/release/aegis-run
+
+      - name: Probe host kernel security capabilities
+        run: ./target/release/aegis-run probe
+
+      - name: Run 12 live Linux kernel, L7 SNI/SSRF & MCP firewall tests
+        run: cargo test --release -- --nocapture
+
+      - name: Run reproducible end-to-end demo (offline mode)
+        run: bash examples/demo.sh --offline

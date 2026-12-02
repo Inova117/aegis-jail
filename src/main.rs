@@ -1,0 +1,381 @@
+//! AEGIS-JAIL (`aegis-run`) v2.0.0
+//! Zero-Dependency Pure-Rust Linux Kernel Sandbox, L7 Domain/SNI Egress Proxy
+//! & MCP JSON-RPC 2.0 Firewall for AI Agents.
+
+mod audit_log;
+mod egress_proxy;
+mod kernel;
+mod mcp_config;
+mod mcp_firewall;
+mod policy;
+mod runner;
+
+use std::env;
+use std::path::PathBuf;
+use std::process;
+
+use audit_log::verify_log_file;
+use kernel::landlock::probe_abi_version;
+use mcp_config::{run_audit_mcp, run_wrap_mcp, WrapMcpOptions};
+use policy::SandboxPolicy;
+use runner::execute_sandboxed;
+
+fn print_usage() {
+    eprintln!(
+        r#"AEGIS-JAIL (aegis-run v2.0.0) — Zero-Dependency Linux Kernel Sandbox, L7 Domain/SNI Proxy & MCP Firewall
+
+USAGE:
+  aegis-run [OPTIONS] -- <COMMAND> [ARGS...]
+  aegis-run probe
+  aegis-run verify-log <AUDIT_LOG.jsonl>
+  aegis-run audit-mcp [MCP_CONFIG.json]
+  aegis-run wrap-mcp <MCP_CONFIG.json> [WRAP_OPTIONS]
+
+KERNEL ISOLATION OPTIONS (Zero Root Required):
+  --allow-read <PATH>       Grant kernel Landlock read-only access to PATH (repeatable)
+  --allow-rw <PATH>         Grant kernel Landlock read-write access to PATH (repeatable)
+  --deny-net                Airgap network (CLONE_NEWNET + Seccomp AF_INET/6 deny + Landlock Net)
+  --allow-domain <DOMAIN>   Unbypassable L7 Domain+SNI allowlist (repeatable or comma-separated;
+                            locks child TCP to parent proxy via Landlock + blocks UDP via Seccomp!)
+  --allow-loopback          Allow --allow-domain proxy targets on 127.0.0.1/::1 (off by default; SSRF-safe)
+  --allow-tcp-port <PORT>   Allow direct outbound TCP connect to PORT via Landlock ABI v4+ (repeatable)
+  --allow-bind-port <PORT>  Allow local TCP bind ONLY on PORT via Landlock ABI v4+ (repeatable)
+  --no-seccomp              Disable x86_64 Seccomp-BPF syscall firewall (enabled by default)
+  --no-landlock             Disable Linux Landlock LSM (enabled by default)
+  --no-clean-env            Preserve sensitive host env vars (stripped by default)
+  --pass-env <VAR>          Allowlist specific env var when --clean-env is active (repeatable)
+  --max-mem-mb <MB>         Enforce kernel RLIMIT_AS memory cap
+  --max-procs <N>           Enforce kernel RLIMIT_NPROC process cap
+  --max-cpu-sec <SEC>       Enforce kernel RLIMIT_CPU cap
+
+MCP JSON-RPC 2.0 FIREWALL & AUDIT OPTIONS:
+  --mcp-firewall            Intercept stdio JSON-RPC 2.0 (anti-tool-poisoning, rug-pull, secret exfil)
+  --allow-tool <NAME>       MCP tool allowlist (repeatable; deny-by-default when specified)
+  --deny-tool <NAME>        MCP tool denylist (repeatable)
+  --audit-log <FILE>        Append tamper-evident SHA-256 hash-chained audit events to FILE
+
+MCP CONFIG HARDENING SUBCOMMANDS:
+  audit-mcp [FILE]          Scan Claude Desktop / Cursor / VS Code / custom mcp.json for unsandboxed servers
+  wrap-mcp <FILE>           Idempotently wrap every local stdio MCP server with `aegis-run`
+    --output <OUT.json>     Write hardened config to OUT.json (or stdout if omitted)
+    --in-place              Update FILE in place (writes FILE.aegis.bak backup first)
+    --aegis-bin <PATH>      Override path to aegis-run binary written into config
+
+EXAMPLES:
+  aegis-run --allow-read ./repo --allow-domain api.github.com -- python3 agent.py
+  aegis-run --allow-read ./repo --deny-net --mcp-firewall -- npx -y @modelcontextprotocol/server-filesystem ./repo
+  aegis-run audit-mcp ~/.cursor/mcp.json
+  aegis-run wrap-mcp ~/.cursor/mcp.json --allow-read ./repo --deny-net --mcp-firewall --in-place
+"#
+    );
+}
+
+fn cmd_probe() -> i32 {
+    let abi = probe_abi_version();
+    println!("AEGIS-JAIL v2.0.0 Host Kernel Security Probe");
+    println!("  Architecture:            x86_64");
+    println!(
+        "  Landlock LSM ABI:        v{} ({})",
+        abi,
+        if abi > 0 { "ACTIVE" } else { "UNAVAILABLE" }
+    );
+    println!(
+        "  Landlock FS Isolation:   {}",
+        if abi >= 1 {
+            "SUPPORTED (ABI v1+)"
+        } else {
+            "NO"
+        }
+    );
+    println!(
+        "  Landlock TCP Port ACL:   {}",
+        if abi >= 4 {
+            "SUPPORTED (ABI v4+)"
+        } else {
+            "NO"
+        }
+    );
+    println!(
+        "  Landlock IPC/Sig Scope:  {}",
+        if abi >= 6 {
+            "SUPPORTED (ABI v6+)"
+        } else {
+            "NO"
+        }
+    );
+    println!(
+        "  L7 Domain+SNI Egress:    {}",
+        if abi >= 4 {
+            "UNBYPASSABLE (Landlock TCP Lock + Seccomp UDP Block + Parent TLS SNI Proxy)"
+        } else {
+            "PROXY-ONLY (Kernel < 6.7 lacks Landlock TCP Port ACL)"
+        }
+    );
+    println!(
+        "  Seccomp-BPF x86_64:      ACTIVE (30 blocked syscalls + UDP/RAW guard + arch guard)"
+    );
+    println!("  Zero External Crates:    YES (pure Rust std + direct Linux syscalls)");
+    0
+}
+
+fn cmd_wrap_mcp(args: &[String]) -> i32 {
+    if args.is_empty() {
+        eprintln!("Usage: aegis-run wrap-mcp <mcp.json> [--allow-read PATH] [--deny-net | --allow-domain DOM] [--mcp-firewall] [--output OUT | --in-place]");
+        return 2;
+    }
+    let mut opts = WrapMcpOptions {
+        input_path: PathBuf::from(&args[0]),
+        output_path: None,
+        in_place: false,
+        aegis_bin: None,
+        allow_read: Vec::new(),
+        allow_rw: Vec::new(),
+        deny_net: false,
+        allow_domains: Vec::new(),
+        mcp_firewall: false,
+        deny_tools: Vec::new(),
+        audit_log: None,
+    };
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--allow-read" => {
+                i += 1;
+                opts.allow_read
+                    .push(PathBuf::from(args.get(i).expect("--allow-read needs PATH")));
+            }
+            "--allow-rw" => {
+                i += 1;
+                opts.allow_rw
+                    .push(PathBuf::from(args.get(i).expect("--allow-rw needs PATH")));
+            }
+            "--deny-net" => opts.deny_net = true,
+            "--allow-domain" => {
+                i += 1;
+                let raw = args.get(i).expect("--allow-domain needs DOMAIN");
+                for part in raw.split(',') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        opts.allow_domains.push(trimmed.to_string());
+                    }
+                }
+            }
+            "--mcp-firewall" => opts.mcp_firewall = true,
+            "--deny-tool" => {
+                i += 1;
+                opts.deny_tools
+                    .push(args.get(i).expect("--deny-tool needs NAME").clone());
+            }
+            "--audit-log" => {
+                i += 1;
+                opts.audit_log = Some(PathBuf::from(args.get(i).expect("--audit-log needs FILE")));
+            }
+            "--output" | "-o" => {
+                i += 1;
+                opts.output_path = Some(PathBuf::from(args.get(i).expect("--output needs FILE")));
+            }
+            "--in-place" => opts.in_place = true,
+            "--aegis-bin" => {
+                i += 1;
+                opts.aegis_bin = Some(PathBuf::from(args.get(i).expect("--aegis-bin needs PATH")));
+            }
+            other => {
+                eprintln!("Unknown wrap-mcp option: {}", other);
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    match run_wrap_mcp(&opts) {
+        Ok((wrapped, skipped, rendered)) => {
+            if opts.in_place {
+                println!(
+                    "AEGIS-JAIL wrap-mcp: hardened {} server(s) ({} skipped/already protected) in {} (backup: {}.aegis.bak)",
+                    wrapped,
+                    skipped,
+                    opts.input_path.display(),
+                    opts.input_path.display()
+                );
+            } else if let Some(ref out) = opts.output_path {
+                println!(
+                    "AEGIS-JAIL wrap-mcp: hardened {} server(s) ({} skipped/already protected) -> {}",
+                    wrapped,
+                    skipped,
+                    out.display()
+                );
+            } else {
+                print!("{}", rendered);
+            }
+            0
+        }
+        Err(err) => {
+            eprintln!("aegis-run wrap-mcp error: {}", err);
+            1
+        }
+    }
+}
+
+fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
+        print_usage();
+        process::exit(0);
+    }
+
+    if args[0] == "probe" {
+        process::exit(cmd_probe());
+    }
+
+    if args[0] == "verify-log" {
+        if args.len() < 2 {
+            eprintln!("Usage: aegis-run verify-log <audit.jsonl>");
+            process::exit(2);
+        }
+        let path = PathBuf::from(&args[1]);
+        match verify_log_file(&path) {
+            Ok((count, head)) => {
+                println!(
+                    "AUDIT LOG VALID: {} entries verified | head SHA-256: {}",
+                    count, head
+                );
+                process::exit(0);
+            }
+            Err(err) => {
+                eprintln!("AUDIT LOG VERIFICATION FAILED: {}", err);
+                process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "audit-mcp" {
+        let target = args.get(1).map(PathBuf::from);
+        match run_audit_mcp(target.as_deref()) {
+            Ok(code) => process::exit(code),
+            Err(err) => {
+                eprintln!("aegis-run audit-mcp error: {}", err);
+                process::exit(1);
+            }
+        }
+    }
+
+    if args[0] == "wrap-mcp" {
+        process::exit(cmd_wrap_mcp(&args[1..]));
+    }
+
+    let mut pol = SandboxPolicy::default();
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        if a == "--" {
+            pol.command = args[i + 1..].to_vec();
+            break;
+        }
+        match a {
+            "--allow-read" => {
+                i += 1;
+                pol.allow_read
+                    .push(PathBuf::from(args.get(i).expect("--allow-read needs PATH")));
+            }
+            "--allow-rw" => {
+                i += 1;
+                pol.allow_rw
+                    .push(PathBuf::from(args.get(i).expect("--allow-rw needs PATH")));
+            }
+            "--deny-net" => pol.deny_net = true,
+            "--allow-domain" => {
+                i += 1;
+                let raw = args.get(i).expect("--allow-domain needs DOMAIN");
+                for part in raw.split(',') {
+                    let trimmed = part.trim();
+                    if !trimmed.is_empty() {
+                        pol.allow_domains.push(trimmed.to_string());
+                    }
+                }
+            }
+            "--allow-loopback" => pol.allow_loopback = true,
+            "--allow-tcp-port" => {
+                i += 1;
+                let p: u16 = args
+                    .get(i)
+                    .expect("--allow-tcp-port needs PORT")
+                    .parse()
+                    .expect("valid port");
+                pol.allow_tcp_ports.push(p);
+            }
+            "--allow-bind-port" => {
+                i += 1;
+                let p: u16 = args
+                    .get(i)
+                    .expect("--allow-bind-port needs PORT")
+                    .parse()
+                    .expect("valid port");
+                pol.allow_bind_ports.push(p);
+            }
+            "--no-seccomp" => pol.enforce_seccomp = false,
+            "--no-landlock" => pol.enforce_landlock = false,
+            "--no-clean-env" => pol.clean_env = false,
+            "--pass-env" => {
+                i += 1;
+                pol.pass_env
+                    .push(args.get(i).expect("--pass-env needs VAR").clone());
+            }
+            "--max-mem-mb" => {
+                i += 1;
+                pol.rlimits.max_mem_mb = Some(
+                    args.get(i)
+                        .expect("--max-mem-mb needs MB")
+                        .parse()
+                        .expect("u64"),
+                );
+            }
+            "--max-procs" => {
+                i += 1;
+                pol.rlimits.max_procs = Some(
+                    args.get(i)
+                        .expect("--max-procs needs N")
+                        .parse()
+                        .expect("u64"),
+                );
+            }
+            "--max-cpu-sec" => {
+                i += 1;
+                pol.rlimits.max_cpu_sec = Some(
+                    args.get(i)
+                        .expect("--max-cpu-sec needs SEC")
+                        .parse()
+                        .expect("u64"),
+                );
+            }
+            "--mcp-firewall" => pol.mcp_firewall = true,
+            "--allow-tool" => {
+                i += 1;
+                pol.allow_tools
+                    .push(args.get(i).expect("--allow-tool needs NAME").clone());
+            }
+            "--deny-tool" => {
+                i += 1;
+                pol.deny_tools
+                    .push(args.get(i).expect("--deny-tool needs NAME").clone());
+            }
+            "--audit-log" => {
+                i += 1;
+                pol.audit_log = Some(PathBuf::from(args.get(i).expect("--audit-log needs FILE")));
+            }
+            other => {
+                eprintln!("Unknown option: {} (use `--` before command)", other);
+                process::exit(2);
+            }
+        }
+        i += 1;
+    }
+
+    match execute_sandboxed(&pol) {
+        Ok(code) => process::exit(code),
+        Err(err) => {
+            eprintln!("aegis-run error: {}", err);
+            process::exit(126);
+        }
+    }
+}

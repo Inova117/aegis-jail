@@ -1,0 +1,5 @@
+/target
+**/*.rs.bk
+*.aegis.bak
+*.jsonl
+.DS_Store
