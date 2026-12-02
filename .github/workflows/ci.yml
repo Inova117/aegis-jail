@@ -20,7 +20,7 @@ jobs:
           - os: ubuntu-24.04-arm
             label: Linux aarch64 ARM64 (Landlock + Seccomp-BPF)
             run_demo: false
-          - os: macos-14
+          - os: macos-latest
             label: macOS Apple Silicon (XNU Seatbelt)
             run_demo: false
     steps:
