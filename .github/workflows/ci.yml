@@ -1,4 +1,4 @@
-name: CI — Live Linux Kernel Enforcement
+name: CI — Live Cross-Platform Kernel Enforcement
 
 on:
   push:
@@ -8,8 +8,21 @@ on:
 
 jobs:
   kernel-verification:
-    name: Build, Lint & Live Kernel Tests (Ubuntu 24.04 x86_64)
-    runs-on: ubuntu-24.04
+    name: Live Kernel Tests (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: Linux x86_64 (Landlock + Seccomp-BPF)
+            run_demo: true
+          - os: ubuntu-24.04-arm
+            label: Linux aarch64 ARM64 (Landlock + Seccomp-BPF)
+            run_demo: false
+          - os: macos-14
+            label: macOS Apple Silicon (XNU Seatbelt)
+            run_demo: false
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -19,10 +32,11 @@ jobs:
         with:
           components: rustfmt, clippy
 
-      - name: Inspect host Linux kernel & LSM stack
+      - name: Inspect host OS & kernel
         run: |
           uname -a
-          cat /sys/kernel/security/lsm || true
+          if [ -f /sys/kernel/security/lsm ]; then cat /sys/kernel/security/lsm; fi
+          if [ -x /usr/bin/sandbox-exec ]; then echo "macOS sandbox-exec present"; fi
 
       - name: Check formatting (rustfmt)
         run: cargo fmt --check
@@ -46,8 +60,9 @@ jobs:
       - name: Probe host kernel security capabilities
         run: ./target/release/aegis-run probe
 
-      - name: Run 12 live Linux kernel, L7 SNI/SSRF & MCP firewall tests
+      - name: Run live kernel, L7 SNI/SSRF & MCP firewall tests
         run: cargo test --release -- --nocapture
 
       - name: Run reproducible end-to-end demo (offline mode)
+        if: matrix.run_demo
         run: bash examples/demo.sh --offline

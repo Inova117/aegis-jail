@@ -420,9 +420,11 @@ fn discover_default_mcp_configs() -> Vec<PathBuf> {
         let h = PathBuf::from(home);
         let candidates = [
             h.join(".config/Claude/claude_desktop_config.json"),
+            h.join("Library/Application Support/Claude/claude_desktop_config.json"),
             h.join(".cursor/mcp.json"),
             h.join(".claude.json"),
             h.join(".config/Code/User/mcp.json"),
+            h.join("Library/Application Support/Code/User/mcp.json"),
             h.join(".codeium/windsurf/mcp_config.json"),
         ];
         for c in candidates {

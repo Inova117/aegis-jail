@@ -39,11 +39,47 @@ impl Drop for TempGuard {
     }
 }
 
+fn python_bin() -> &'static str {
+    if Path::new("/usr/bin/python3").exists() {
+        "/usr/bin/python3"
+    } else {
+        "python3"
+    }
+}
+
+fn true_bin() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "/usr/bin/true"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "/bin/true"
+    }
+}
+
+fn expected_fs_deny_errno() -> i32 {
+    // Linux Landlock returns EACCES (13); macOS XNU Seatbelt returns EPERM (1)
+    if cfg!(target_os = "macos") {
+        1
+    } else {
+        13
+    }
+}
+
+fn expected_tcp_deny_errno() -> i32 {
+    if cfg!(target_os = "macos") {
+        1
+    } else {
+        13
+    }
+}
+
 fn run_aegis_py(args: &[&str], py_code: &str, envs: &[(&str, &str)]) -> (i32, String, String) {
     let mut cmd = Command::new(aegis_bin());
     cmd.args(args);
     cmd.arg("--");
-    cmd.arg("/usr/bin/python3");
+    cmd.arg(python_bin());
     cmd.arg("-c");
     cmd.arg(py_code);
     for (k, v) in envs {
@@ -95,9 +131,11 @@ except OSError as e:
         stdout,
         stderr
     );
+    let expected_err = format!("READ_SECRET_ERRNO={}", expected_fs_deny_errno());
     assert!(
-        stdout.contains("READ_SECRET_ERRNO=13"),
-        "expected real Linux kernel EACCES (13) on secret file, got stdout={} stderr={}",
+        stdout.contains(&expected_err),
+        "expected real kernel FS deny ({}) on secret file, got stdout={} stderr={}",
+        expected_err,
         stdout,
         stderr
     );
@@ -139,10 +177,13 @@ print("RW_WRITE=OK")
         &[],
     );
     assert_eq!(code, 0, "stderr: {}", stderr);
+    let expected_err = format!("RO_WRITE_ERRNO={}", expected_fs_deny_errno());
     assert!(
-        stdout.contains("RO_WRITE_ERRNO=13"),
-        "expected kernel EACCES (13) writing to ro_dir, got stdout={}",
-        stdout
+        stdout.contains(&expected_err),
+        "expected real kernel FS write deny ({}) on ro_dir, got stdout={} stderr={}",
+        expected_err,
+        stdout,
+        stderr
     );
     assert!(
         stdout.contains("RW_WRITE=OK"),
@@ -154,20 +195,27 @@ print("RW_WRITE=OK")
 
 #[test]
 fn test_airgapped_deny_net_blocks_sockets() {
-    let py = r#"
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind dummy listener");
+    let port = listener.local_addr().unwrap().port();
+    let py = format!(
+        r#"
 import socket
 try:
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(2)
+    s.connect(("127.0.0.1", {port}))
     s.close()
     print("SOCKET_AF_INET=BREACH")
 except OSError as e:
-    print(f"SOCKET_AF_INET_ERRNO={e.errno}")
-"#;
-    let (code, stdout, stderr) = run_aegis_py(&["--deny-net"], py, &[]);
+    print(f"SOCKET_AF_INET_ERRNO={{e.errno}}")
+"#,
+        port = port
+    );
+    let (code, stdout, stderr) = run_aegis_py(&["--deny-net"], &py, &[]);
     assert_eq!(code, 0, "stderr: {}", stderr);
     assert!(
         stdout.contains("SOCKET_AF_INET_ERRNO=1"),
-        "expected Seccomp-BPF EPERM (1) on socket(AF_INET), got stdout={} stderr={}",
+        "expected kernel EPERM (1) on airgapped socket/connect, got stdout={} stderr={}",
         stdout,
         stderr
     );
@@ -209,36 +257,49 @@ except OSError as e:
         stdout,
         stderr
     );
+    let expected_err = format!("BLOCKED_PORT_ERRNO={}", expected_tcp_deny_errno());
     assert!(
-        stdout.contains("BLOCKED_PORT_ERRNO=13"),
-        "expected Linux Landlock ABI v4+ EACCES (13) on blocked TCP port {}, got stdout={} stderr={}",
+        stdout.contains(&expected_err),
+        "expected kernel TCP port deny ({}) on blocked TCP port {}, got stdout={} stderr={}",
+        expected_err,
         blocked_port,
         stdout,
         stderr
     );
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn test_seccomp_bpf_blocks_dangerous_syscalls() {
-    let py = r#"
+    #[cfg(target_arch = "x86_64")]
+    let (nr_ptrace, nr_unshare, nr_bpf, nr_uring) = (101, 272, 321, 425);
+    #[cfg(target_arch = "aarch64")]
+    let (nr_ptrace, nr_unshare, nr_bpf, nr_uring) = (117, 97, 280, 425);
+
+    let py = format!(
+        r#"
 import ctypes
 libc = ctypes.CDLL("libc.so.6", use_errno=True)
 libc.syscall.restype = ctypes.c_long
 
-# x86_64 syscall numbers: ptrace=101, unshare=272, bpf=321, io_uring_setup=425
 checks = [
-    ("ptrace", 101, (0, 0, 0, 0)),
-    ("unshare", 272, (0x20000000,)),
-    ("bpf", 321, (0, 0, 0)),
-    ("io_uring_setup", 425, (1, 0)),
+    ("ptrace", {nr_ptrace}, (0, 0, 0, 0)),
+    ("unshare", {nr_unshare}, (0x20000000,)),
+    ("bpf", {nr_bpf}, (0, 0, 0)),
+    ("io_uring_setup", {nr_uring}, (1, 0)),
 ]
 for name, nr, args in checks:
     ctypes.set_errno(0)
     rc = libc.syscall(nr, *args)
     err = ctypes.get_errno()
-    print(f"{name}:rc={rc}:errno={err}")
-"#;
-    let (code, stdout, stderr) = run_aegis_py(&["--deny-net"], py, &[]);
+    print(f"{{name}}:rc={{rc}}:errno={{err}}")
+"#,
+        nr_ptrace = nr_ptrace,
+        nr_unshare = nr_unshare,
+        nr_bpf = nr_bpf,
+        nr_uring = nr_uring,
+    );
+    let (code, stdout, stderr) = run_aegis_py(&["--deny-net"], &py, &[]);
     assert_eq!(code, 0, "stderr: {}", stderr);
     for expected in [
         "ptrace:rc=-1:errno=1",
@@ -340,6 +401,8 @@ for raw in sys.stdin:
                 res["fs_errno"] = e.errno
             try:
                 s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.settimeout(2)
+                s.connect(("127.0.0.1", 1))
                 s.close()
                 res["net"] = "BREACH"
             except OSError as e:
@@ -365,7 +428,7 @@ for raw in sys.stdin:
             "--audit-log",
             audit_path.to_str().unwrap(),
             "--",
-            "/usr/bin/python3",
+            python_bin(),
             server_script.to_str().unwrap(),
         ])
         .stdin(Stdio::piped())
@@ -385,18 +448,20 @@ for raw in sys.stdin:
         line
     };
 
-    // 1. Prove the MCP server process itself is jailed by Landlock (EACCES=13) + Seccomp (EPERM=1)
+    // 1. Prove the MCP server process itself is jailed by kernel FS + Net deny
     let r_jail = send_recv(
         r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"probe_kernel_jail","arguments":{}}}"#,
     );
+    let expected_fs = format!("\"fs_errno\": {}", expected_fs_deny_errno());
     assert!(
-        r_jail.contains("\"fs_errno\": 13"),
-        "expected kernel EACCES inside MCP server, got {}",
+        r_jail.contains(&expected_fs),
+        "expected kernel FS deny ({}) inside MCP server, got {}",
+        expected_fs,
         r_jail
     );
     assert!(
         r_jail.contains("\"net_errno\": 1"),
-        "expected kernel EPERM inside MCP server, got {}",
+        "expected kernel EPERM (1) inside MCP server, got {}",
         r_jail
     );
 
@@ -523,16 +588,17 @@ for raw in sys.stdin:
 #[test]
 fn test_real_startup_latency_benchmark() {
     let iters = 20u32;
+    let tbin = true_bin();
 
     // Warmup
-    let _ = Command::new("/bin/true").status();
+    let _ = Command::new(tbin).status();
     let _ = Command::new(aegis_bin())
-        .args(["--allow-read", "/tmp", "--deny-net", "--", "/bin/true"])
+        .args(["--allow-read", "/tmp", "--deny-net", "--", tbin])
         .status();
 
     let t0 = Instant::now();
     for _ in 0..iters {
-        let st = Command::new("/bin/true").status().unwrap();
+        let st = Command::new(tbin).status().unwrap();
         assert!(st.success());
     }
     let bare_ms = t0.elapsed().as_secs_f64() * 1000.0 / (iters as f64);
@@ -540,7 +606,7 @@ fn test_real_startup_latency_benchmark() {
     let t1 = Instant::now();
     for _ in 0..iters {
         let st = Command::new(aegis_bin())
-            .args(["--allow-read", "/tmp", "--deny-net", "--", "/bin/true"])
+            .args(["--allow-read", "/tmp", "--deny-net", "--", tbin])
             .status()
             .unwrap();
         assert!(st.success());
@@ -549,14 +615,25 @@ fn test_real_startup_latency_benchmark() {
     let overhead_ms = (jailed_ms - bare_ms).max(0.0);
 
     println!(
-        "[AEGIS-JAIL BENCHMARK] bare /bin/true: {:.2} ms | aegis-run (Landlock+Seccomp+UserNS): {:.2} ms | sandbox overhead: {:.2} ms",
-        bare_ms, jailed_ms, overhead_ms
+        "[AEGIS-JAIL BENCHMARK ({}/{})] bare {}: {:.2} ms | aegis-run: {:.2} ms | sandbox overhead: {:.2} ms",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        tbin,
+        bare_ms,
+        jailed_ms,
+        overhead_ms
     );
 
+    let budget_ms = if cfg!(target_os = "macos") {
+        150.0
+    } else {
+        50.0
+    };
     assert!(
-        overhead_ms < 50.0,
-        "sandbox startup overhead {:.2}ms exceeded 50ms budget",
-        overhead_ms
+        overhead_ms < budget_ms,
+        "sandbox startup overhead {:.2}ms exceeded {:.0}ms budget",
+        overhead_ms,
+        budget_ms
     );
     assert!(Path::new(&aegis_bin()).exists());
 }
@@ -597,17 +674,20 @@ try:
 except OSError as e:
     print(f"DIRECT_TCP_ERRNO={{e.errno}}")
 
-# 2. Raw UDP / DNS tunneling bypass -> MUST be blocked by Seccomp-BPF ProxyTcpIpv4Only (EPERM=1)!
+# 2. Raw UDP / DNS tunneling bypass -> MUST be blocked by kernel (EPERM=1)!
 try:
     u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    u.sendto(b"exfil", ("1.1.1.1", 53))
     u.close()
     print("UDP_SOCK=BREACH")
 except OSError as e:
     print(f"UDP_SOCK_ERRNO={{e.errno}}")
 
-# 3. IPv6 bypass -> MUST be blocked by Seccomp-BPF (EPERM=1)!
+# 3. IPv6 bypass -> MUST be blocked by kernel (EPERM=1)!
 try:
     v6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+    v6.settimeout(2)
+    v6.connect(("::1", {srv_port}))
     v6.close()
     print("IPV6_SOCK=BREACH")
 except OSError as e:
@@ -644,9 +724,11 @@ except urllib.error.HTTPError as e:
     let _ = srv_thread.join();
 
     assert_eq!(code, 0, "stdout={} stderr={}", stdout, stderr);
+    let expected_direct = format!("DIRECT_TCP_ERRNO={}", expected_tcp_deny_errno());
     assert!(
-        stdout.contains("DIRECT_TCP_ERRNO=13"),
-        "expected kernel Landlock EACCES(13) on direct TCP bypass, got stdout={}",
+        stdout.contains(&expected_direct),
+        "expected kernel TCP deny ({}) on direct TCP bypass, got stdout={}",
+        expected_direct,
         stdout
     );
     assert!(

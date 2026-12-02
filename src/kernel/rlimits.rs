@@ -1,17 +1,27 @@
-//! Kernel Resource Limits (`setrlimit`) & Anti-Memory-Dump (`PR_SET_DUMPABLE=0`).
+//! Cross-Platform Kernel Resource Limits (`setrlimit`) & Anti-Core-Dump Hardening.
 //!
 //! Hardens the sandboxed process against fork bombs, memory exhaustion, CPU DoS,
-//! core-dump credential leakage, and `/proc/<pid>/mem` snooping.
+//! core-dump credential leakage, and (on Linux) `/proc/<pid>/mem` snooping via `PR_SET_DUMPABLE=0`.
 
 use std::ffi::c_int;
 
-use super::{last_errno, prctl, PR_SET_DUMPABLE};
+use super::last_errno;
+#[cfg(target_os = "linux")]
+use super::{prctl, PR_SET_DUMPABLE};
 
 const RLIMIT_CPU: c_int = 0;
 const RLIMIT_FSIZE: c_int = 1;
 const RLIMIT_CORE: c_int = 4;
+
+#[cfg(target_os = "linux")]
 const RLIMIT_NPROC: c_int = 6;
+#[cfg(target_os = "linux")]
 const RLIMIT_AS: c_int = 9;
+
+#[cfg(target_os = "macos")]
+const RLIMIT_AS: c_int = 5;
+#[cfg(target_os = "macos")]
+const RLIMIT_NPROC: c_int = 7;
 
 #[repr(C)]
 struct RLimit {
@@ -47,16 +57,20 @@ pub struct ResourceLimits {
     pub max_fsize_mb: Option<u64>,
 }
 
-/// Enforce non-dumpable process state (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`) + optional quotas.
+/// Enforce non-dumpable process state (`RLIMIT_CORE=0`, plus `PR_SET_DUMPABLE=0` on Linux) + quotas.
 pub fn enforce_rlimits(limits: &ResourceLimits) -> Result<(), String> {
-    // Always disable core dumps & mark process non-dumpable so secrets cannot be dumped
+    // Always disable core dumps so process secrets cannot be written to disk
     apply_limit(RLIMIT_CORE, 0)?;
-    let rc = unsafe { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) };
-    if rc != 0 {
-        return Err(format!(
-            "prctl(PR_SET_DUMPABLE, 0) failed: errno={}",
-            last_errno()
-        ));
+
+    #[cfg(target_os = "linux")]
+    {
+        let rc = unsafe { prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) };
+        if rc != 0 {
+            return Err(format!(
+                "prctl(PR_SET_DUMPABLE, 0) failed: errno={}",
+                last_errno()
+            ));
+        }
     }
 
     if let Some(mb) = limits.max_mem_mb {

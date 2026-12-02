@@ -1,6 +1,6 @@
-//! AEGIS-JAIL (`aegis-run`) v2.0.0
-//! Zero-Dependency Pure-Rust Linux Kernel Sandbox, L7 Domain/SNI Egress Proxy
-//! & MCP JSON-RPC 2.0 Firewall for AI Agents.
+//! AEGIS-JAIL (`aegis-run`) v3.0.0
+//! Zero-Dependency Pure-Rust Cross-Platform Kernel Sandbox (Linux Landlock+Seccomp / macOS Seatbelt),
+//! L7 Domain/SNI Egress Proxy & MCP JSON-RPC 2.0 Firewall for AI Agents.
 
 mod audit_log;
 mod egress_proxy;
@@ -15,14 +15,17 @@ use std::path::PathBuf;
 use std::process;
 
 use audit_log::verify_log_file;
+#[cfg(target_os = "linux")]
 use kernel::landlock::probe_abi_version;
+#[cfg(target_os = "macos")]
+use kernel::macos_seatbelt::is_seatbelt_available;
 use mcp_config::{run_audit_mcp, run_wrap_mcp, WrapMcpOptions};
 use policy::SandboxPolicy;
 use runner::execute_sandboxed;
 
 fn print_usage() {
     eprintln!(
-        r#"AEGIS-JAIL (aegis-run v2.0.0) — Zero-Dependency Linux Kernel Sandbox, L7 Domain/SNI Proxy & MCP Firewall
+        r#"AEGIS-JAIL (aegis-run v3.0.0) — Cross-Platform Kernel Sandbox (Linux/macOS), L7 Domain/SNI Proxy & MCP Firewall
 
 USAGE:
   aegis-run [OPTIONS] -- <COMMAND> [ARGS...]
@@ -71,50 +74,97 @@ EXAMPLES:
 }
 
 fn cmd_probe() -> i32 {
-    let abi = probe_abi_version();
-    println!("AEGIS-JAIL v2.0.0 Host Kernel Security Probe");
-    println!("  Architecture:            x86_64");
+    println!("AEGIS-JAIL v3.0.0 Host Kernel Security Probe");
     println!(
-        "  Landlock LSM ABI:        v{} ({})",
-        abi,
-        if abi > 0 { "ACTIVE" } else { "UNAVAILABLE" }
+        "  Platform:                {}/{}",
+        env::consts::OS,
+        env::consts::ARCH
     );
-    println!(
-        "  Landlock FS Isolation:   {}",
-        if abi >= 1 {
-            "SUPPORTED (ABI v1+)"
-        } else {
-            "NO"
-        }
-    );
-    println!(
-        "  Landlock TCP Port ACL:   {}",
-        if abi >= 4 {
-            "SUPPORTED (ABI v4+)"
-        } else {
-            "NO"
-        }
-    );
-    println!(
-        "  Landlock IPC/Sig Scope:  {}",
-        if abi >= 6 {
-            "SUPPORTED (ABI v6+)"
-        } else {
-            "NO"
-        }
-    );
-    println!(
-        "  L7 Domain+SNI Egress:    {}",
-        if abi >= 4 {
-            "UNBYPASSABLE (Landlock TCP Lock + Seccomp UDP Block + Parent TLS SNI Proxy)"
-        } else {
-            "PROXY-ONLY (Kernel < 6.7 lacks Landlock TCP Port ACL)"
-        }
-    );
-    println!(
-        "  Seccomp-BPF x86_64:      ACTIVE (30 blocked syscalls + UDP/RAW guard + arch guard)"
-    );
-    println!("  Zero External Crates:    YES (pure Rust std + direct Linux syscalls)");
+
+    #[cfg(target_os = "linux")]
+    {
+        let abi = probe_abi_version();
+        println!(
+            "  Landlock LSM ABI:        v{} ({})",
+            abi,
+            if abi > 0 { "ACTIVE" } else { "UNAVAILABLE" }
+        );
+        println!(
+            "  Landlock FS Isolation:   {}",
+            if abi >= 1 {
+                "SUPPORTED (ABI v1+)"
+            } else {
+                "NO"
+            }
+        );
+        println!(
+            "  Landlock TCP Port ACL:   {}",
+            if abi >= 4 {
+                "SUPPORTED (ABI v4+)"
+            } else {
+                "NO"
+            }
+        );
+        println!(
+            "  Landlock IPC/Sig Scope:  {}",
+            if abi >= 6 {
+                "SUPPORTED (ABI v6+)"
+            } else {
+                "NO"
+            }
+        );
+        println!(
+            "  L7 Domain+SNI Egress:    {}",
+            if abi >= 4 {
+                "UNBYPASSABLE (Landlock TCP Lock + Seccomp UDP Block + Parent TLS SNI Proxy)"
+            } else {
+                "PROXY-ONLY (Kernel < 6.7 lacks Landlock TCP Port ACL)"
+            }
+        );
+        println!(
+            "  Seccomp-BPF ({}):    ACTIVE (30 blocked syscalls + UDP/RAW guard + arch guard)",
+            env::consts::ARCH
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        let sb_ok = is_seatbelt_available();
+        println!(
+            "  macOS XNU Seatbelt:      {}",
+            if sb_ok {
+                "ACTIVE (/usr/bin/sandbox-exec + Sandbox.kext)"
+            } else {
+                "UNAVAILABLE"
+            }
+        );
+        println!(
+            "  Seatbelt FS Isolation:   {}",
+            if sb_ok {
+                "SUPPORTED (deny default SBPL)"
+            } else {
+                "NO"
+            }
+        );
+        println!(
+            "  Seatbelt TCP/UDP Lock:   {}",
+            if sb_ok {
+                "SUPPORTED (remote tcp localhost:<proxy>)"
+            } else {
+                "NO"
+            }
+        );
+        println!(
+            "  L7 Domain+SNI Egress:    {}",
+            if sb_ok {
+                "UNBYPASSABLE (XNU Seatbelt TCP Lock + UDP Deny + Parent TLS SNI Proxy)"
+            } else {
+                "PROXY-ONLY"
+            }
+        );
+    }
+
+    println!("  Zero External Crates:    YES (pure Rust std + direct OS kernel primitives)");
     0
 }
 

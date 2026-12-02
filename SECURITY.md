@@ -4,11 +4,12 @@
 
 `aegis-jail` (`aegis-run`) enforces security boundaries directly inside the Linux kernel via `PR_SET_NO_NEW_PRIVS`, Landlock LSM, hand-assembled `x86_64` Seccomp-BPF, and unprivileged User+Network namespaces.
 
-| Linux Kernel Version | Landlock ABI | Capabilities Enforced |
+| Platform / Kernel | Kernel Isolation Primitive | Capabilities Enforced |
 | :--- | :--- | :--- |
-| **5.13 – 6.6** | ABI v1–v3 | Filesystem path-beneath allowlisting, `Seccomp-BPF` (30 syscalls + arch guard), `CLONE_NEWNET` airgap, `RLIMIT_CORE=0`, MCP firewall |
-| **6.7 – 6.11** | ABI v4–v5 | All of the above **+** kernel TCP connect/bind port ACL (`--allow-tcp-port`) **+** unbypassable L7 Domain+SNI proxy lock (`--allow-domain`) |
-| **6.12+** | ABI v6+ | All of the above **+** Abstract Unix Socket & Signal IPC scoping (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET \| LANDLOCK_SCOPE_SIGNAL`) |
+| **Linux 5.13 – 6.6 (`x86_64`, `aarch64`)** | Landlock ABI v1–v3 + Seccomp-BPF | Filesystem path-beneath allowlisting, `Seccomp-BPF` (30 syscalls + arch guard), `CLONE_NEWNET` airgap, `RLIMIT_CORE=0`, MCP firewall |
+| **Linux 6.7 – 6.11 (`x86_64`, `aarch64`)** | Landlock ABI v4–v5 + Seccomp-BPF | All of the above **+** kernel TCP connect/bind port ACL (`--allow-tcp-port`) **+** unbypassable L7 Domain+SNI proxy lock (`--allow-domain`) |
+| **Linux 6.12+ (`x86_64`, `aarch64`)** | Landlock ABI v6+ + Seccomp-BPF | All of the above **+** Abstract Unix Socket & Signal IPC scoping (`LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET \| LANDLOCK_SCOPE_SIGNAL`) |
+| **macOS 14+ (`aarch64` Apple Silicon & `x86_64`)** | Apple XNU Seatbelt (`Sandbox.kext` SBPL) | Deny-by-default FS isolation (`EPERM=1`), airgapped `--deny-net`, TCP port ACLs, unbypassable L7 Domain+SNI proxy lock (`localhost:<proxy>`), `RLIMIT_CORE=0`, MCP firewall |
 
 Run `aegis-run probe` on any host to inspect the active kernel ABI and enforcement capabilities.
 

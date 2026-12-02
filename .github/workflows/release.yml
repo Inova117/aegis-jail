@@ -1,4 +1,4 @@
-name: Release Binary (Linux x86_64)
+name: Release Binaries (Linux x86_64, Linux ARM64, macOS Apple Silicon)
 
 on:
   push:
@@ -10,9 +10,19 @@ permissions:
   contents: write
 
 jobs:
-  build-and-publish:
-    name: Build & Publish aegis-run (${{ github.ref_name }})
-    runs-on: ubuntu-24.04
+  build:
+    name: Build & Verify (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+          - os: macos-14
+            target: aarch64-apple-darwin
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,29 +30,45 @@ jobs:
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Build release binary & run full kernel verification
+      - name: Build release binary & run live OS kernel verification
         run: |
           cargo build --release
+          ./target/release/aegis-run probe
           cargo test --release -- --nocapture
 
-      - name: Package release archive & SHA-256 checksums
+      - name: Package platform release artifact
         run: |
-          mkdir -p dist
+          mkdir -p dist out
           cp target/release/aegis-run dist/aegis-run
           cp README.md LICENSE SECURITY.md dist/
-          tar -czf "aegis-run-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz" -C dist .
-          cp target/release/aegis-run "aegis-run-${{ github.ref_name }}-x86_64-unknown-linux-gnu"
-          sha256sum \
-            "aegis-run-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz" \
-            "aegis-run-${{ github.ref_name }}-x86_64-unknown-linux-gnu" \
-            > SHA256SUMS.txt
+          tar -czf "out/aegis-run-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C dist .
+          cp target/release/aegis-run "out/aegis-run-${{ github.ref_name }}-${{ matrix.target }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: out/*
+
+  publish:
+    name: Publish Multi-Platform GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd artifacts
+          sha256sum aegis-run-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            aegis-run-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz
-            aegis-run-${{ github.ref_name }}-x86_64-unknown-linux-gnu
-            SHA256SUMS.txt
+          files: artifacts/*

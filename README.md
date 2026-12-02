@@ -1,10 +1,11 @@
-# AEGIS-JAIL (`aegis-run` v2.0)
+# AEGIS-JAIL (`aegis-run` v3.0)
 
-[![CI — Live Linux Kernel Enforcement](https://github.com/Inova117/aegis-jail/actions/workflows/ci.yml/badge.svg)](https://github.com/Inova117/aegis-jail/actions/workflows/ci.yml)
+[![CI — Live Cross-Platform Kernel Enforcement](https://github.com/Inova117/aegis-jail/actions/workflows/ci.yml/badge.svg)](https://github.com/Inova117/aegis-jail/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-0%20crates-brightgreen.svg)](Cargo.toml)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20x86__64%20%7C%20Linux%20ARM64%20%7C%20macOS%20Apple%20Silicon-informational)](https://github.com/Inova117/aegis-jail/releases)
 
-**Zero-Dependency Pure-Rust Linux Kernel Sandbox, Unbypassable L7 Domain/SNI Egress Firewall & MCP JSON-RPC 2.0 Proxy for AI Agents.**
+**Zero-Dependency Pure-Rust Cross-Platform Kernel Sandbox (Linux Landlock+Seccomp / macOS XNU Seatbelt), Unbypassable L7 Domain/SNI Egress Firewall & MCP JSON-RPC 2.0 Proxy for AI Agents.**
 
 No Docker daemon. No VM overhead. No root privileges (`CAP_SYS_ADMIN` not required). Zero third-party Rust crates. Single **592 KB** native binary with **~1.6 ms** measured startup overhead.
 
@@ -181,9 +182,9 @@ All 12 live tests verified against the host kernel:
 - MCP protocol-level tool poisoning, invisible Unicode Tag steganography, mid-session tool schema rug-pulls, unauthorized tool calls, and covert Base64/Hex/URL/Zero-Width secret exfiltration.
 
 **Current technical boundaries & roadmap:**
-- **Platform:** Targets **Linux `x86_64`** today (kernel 5.13+ for Landlock FS, 6.7+ for Landlock TCP port ACL / unbypassable `--allow-domain`, 6.12+ for Landlock IPC/Signal scoping). Planned: Linux `aarch64`, macOS (`sandbox_init` / EndpointSecurity), Windows (`AppContainer`).
-- **Proxy-Aware Clients:** `--allow-domain` enforces the network boundary in the kernel (direct TCP/UDP bypasses fail with `EACCES`/`EPERM`) and injects `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`. Clients that ignore standard proxy env vars cannot bypass the jail, though they must honor `HTTPS_PROXY` to reach allowed domains.
-- **Enterprise Control Plane:** Signed policy bundles, fleet-wide MCP posture aggregation, and SIEM/OpenTelemetry audit streaming.
+- **Platforms Verified Live in CI:** **Linux `x86_64`** (Landlock ABI v1–v8 + `x86_64` Seccomp-BPF), **Linux `aarch64` / ARM64** (Landlock + `aarch64` Seccomp-BPF), and **macOS Apple Silicon (`aarch64-apple-darwin`)** (Apple XNU Seatbelt `Sandbox.kext` deny-by-default SBPL + L7 Domain/SNI Proxy + MCP Firewall). Planned: Windows `AppContainer`.
+- **Proxy-Aware Clients:** `--allow-domain` enforces the network boundary in the OS kernel (direct TCP/UDP bypasses fail with `EACCES`/`EPERM`) and injects `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY`. Clients that ignore standard proxy env vars cannot bypass the jail, though they must honor `HTTPS_PROXY` to reach allowed domains.
+- **Enterprise Control Plane:** Signed policy bundles, fleet-wide Shadow-MCP discovery & posture aggregation, and SIEM/OpenTelemetry audit streaming.
 
 ---
 

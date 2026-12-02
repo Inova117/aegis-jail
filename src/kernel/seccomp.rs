@@ -1,8 +1,8 @@
-//! Hand-Assembled Linux x86_64 Seccomp-BPF Syscall Firewall.
+//! Hand-Assembled Linux Seccomp-BPF Syscall Firewall (`x86_64` & `aarch64`).
 //!
 //! Compiles a real classic BPF (`struct sock_filter`) bytecode program at runtime
 //! and loads it into the Linux kernel via `prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER)`:
-//!   1. Enforces `AUDIT_ARCH_X86_64` — blocks 32-bit/x32 syscall-number confusion attacks!
+//!   1. Enforces native 64-bit `AUDIT_ARCH` (`X86_64` or `AARCH64`) — blocks compat32/x32 escapes!
 //!   2. Denies 30 high-risk kernel-escape, memory-snooping, debugging, and mount syscalls
 //!      with `SECCOMP_RET_ERRNO | EPERM`.
 //!   3. Enforces network socket mode inside cBPF bytecode:
@@ -24,14 +24,11 @@ const BPF_JEQ: u16 = 0x10;
 const BPF_K: u16 = 0x00;
 const BPF_RET: u16 = 0x06;
 
-// seccomp_data struct offsets (linux/seccomp.h)
+// seccomp_data struct offsets (linux/seccomp.h, identical on little-endian x86_64 & aarch64)
 const OFFSET_NR: u32 = 0; // offsetof(struct seccomp_data, nr)
 const OFFSET_ARCH: u32 = 4; // offsetof(struct seccomp_data, arch)
-const OFFSET_ARG0_LO: u32 = 16; // offsetof(struct seccomp_data, args[0]) on little-endian x86_64
-const OFFSET_ARG1_LO: u32 = 24; // offsetof(struct seccomp_data, args[1]) on little-endian x86_64
-
-// AUDIT_ARCH_X86_64 = EM_X86_64 (62) | __AUDIT_ARCH_64BIT (0x80000000) | __AUDIT_ARCH_LE (0x40000000)
-const AUDIT_ARCH_X86_64: u32 = 0xC000_003E;
+const OFFSET_ARG0_LO: u32 = 16; // offsetof(struct seccomp_data, args[0])
+const OFFSET_ARG1_LO: u32 = 24; // offsetof(struct seccomp_data, args[1])
 
 // Seccomp return verdicts
 const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
@@ -39,8 +36,12 @@ const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
 const SECCOMP_RET_ALLOW: u32 = 0x7FFF_0000;
 const EPERM: u32 = 1;
 
-// x86_64 syscall numbers (verified against /usr/include/x86_64-linux-gnu/asm/unistd_64.h)
+// Native AUDIT_ARCH + syscall tables verified directly against Linux kernel headers
+#[cfg(target_arch = "x86_64")]
+const EXPECTED_AUDIT_ARCH: u32 = 0xC000_003E; // EM_X86_64 (62) | 64BIT | LE
+#[cfg(target_arch = "x86_64")]
 const NR_SOCKET: u32 = 41;
+#[cfg(target_arch = "x86_64")]
 const BLOCKED_SYSCALLS: &[u32] = &[
     101, // ptrace
     155, // pivot_root
@@ -66,6 +67,44 @@ const BLOCKED_SYSCALLS: &[u32] = &[
     320, // kexec_file_load
     321, // bpf
     323, // userfaultfd
+    425, // io_uring_setup
+    426, // io_uring_enter
+    427, // io_uring_register
+    429, // move_mount
+    432, // fsmount
+    442, // mount_setattr
+];
+
+#[cfg(target_arch = "aarch64")]
+const EXPECTED_AUDIT_ARCH: u32 = 0xC000_00B7; // EM_AARCH64 (183) | 64BIT | LE
+#[cfg(target_arch = "aarch64")]
+const NR_SOCKET: u32 = 198;
+#[cfg(target_arch = "aarch64")]
+const BLOCKED_SYSCALLS: &[u32] = &[
+    39,  // umount2
+    40,  // mount
+    41,  // pivot_root
+    51,  // chroot
+    97,  // unshare
+    104, // kexec_load
+    105, // init_module
+    106, // delete_module
+    117, // ptrace
+    142, // reboot
+    217, // add_key
+    218, // request_key
+    219, // keyctl
+    224, // swapon
+    225, // swapoff
+    241, // perf_event_open
+    265, // open_by_handle_at
+    268, // setns
+    270, // process_vm_readv
+    271, // process_vm_writev
+    273, // finit_module
+    280, // bpf
+    282, // userfaultfd
+    294, // kexec_file_load
     425, // io_uring_setup
     426, // io_uring_enter
     427, // io_uring_register
@@ -120,13 +159,18 @@ fn bpf_jump(code: u16, k: u32, jt: u8, jf: u8) -> SockFilter {
     SockFilter { code, jt, jf, k }
 }
 
-/// Build the x86_64 cBPF filter bytecode.
+/// Build the native 64-bit cBPF filter bytecode.
 fn build_bpf_program(net_mode: SeccompNetMode) -> Vec<SockFilter> {
     let mut prog: Vec<SockFilter> = Vec::with_capacity(64);
 
-    // 1. Validate architecture == AUDIT_ARCH_X86_64 (kill immediately on arch confusion!)
+    // 1. Validate architecture == EXPECTED_AUDIT_ARCH (kill immediately on arch confusion!)
     prog.push(bpf_stmt(BPF_LD | BPF_W | BPF_ABS, OFFSET_ARCH));
-    prog.push(bpf_jump(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0));
+    prog.push(bpf_jump(
+        BPF_JMP | BPF_JEQ | BPF_K,
+        EXPECTED_AUDIT_ARCH,
+        1,
+        0,
+    ));
     prog.push(bpf_stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
 
     // 2. Load syscall number into accumulator A
@@ -164,7 +208,6 @@ fn build_bpf_program(net_mode: SeccompNetMode) -> Vec<SockFilter> {
     let n = BLOCKED_SYSCALLS.len();
     for (i, &nr) in BLOCKED_SYSCALLS.iter().enumerate() {
         let remaining_checks = (n - 1 - i) as u8;
-        // On match: skip remaining checks + ALLOW (so jump `remaining_checks + 1` to hit ERRNO)
         prog.push(bpf_jump(
             BPF_JMP | BPF_JEQ | BPF_K,
             nr,

@@ -1,11 +1,14 @@
-//! Kernel-Enforced Process Launcher & Live MCP JSON-RPC 2.0 Stdio Firewall Bridge.
+//! Cross-Platform Kernel-Enforced Process Launcher & Live MCP JSON-RPC 2.0 Firewall Bridge.
 //!
-//! Enforces the exact irreversible Linux Kernel hardening sequence inside `pre_exec`
-//! (after `fork()`, BEFORE `execve()` of the untrusted MCP server / AI agent):
+//! - **Linux (`x86_64` & `aarch64`)** inside `pre_exec` (after `fork()`, BEFORE `execve()`):
 //!   1. Unprivileged User+Network Namespace (`CLONE_NEWUSER | CLONE_NEWNET`) if `--deny-net`
 //!   2. Resource Limits (`RLIMIT_CORE=0`, `PR_SET_DUMPABLE=0`, optional memory/proc/cpu caps)
 //!   3. Linux Landlock LSM (`FS` path-beneath + ABI v4+ TCP ports + ABI v6+ IPC/Signal scope)
-//!   4. Hand-assembled x86_64 Seccomp-BPF Syscall Firewall (applied LAST!)
+//!   4. Hand-assembled 64-bit Seccomp-BPF Syscall Firewall (applied LAST!)
+//! - **macOS (`aarch64` Apple Silicon & `x86_64`)**:
+//!   1. Apple XNU Seatbelt (`Sandbox.kext`) deny-by-default SBPL via `/usr/bin/sandbox-exec -p`
+//!      (zero fork-in-multithreaded-process malloc deadlock!)
+//!   2. Resource Limits (`RLIMIT_CORE=0` + optional memory/proc/cpu caps) in `pre_exec`
 
 use std::env;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
@@ -16,9 +19,14 @@ use std::thread;
 
 use crate::audit_log::AuditLogger;
 use crate::egress_proxy::{start_egress_proxy, EgressProxyConfig};
+#[cfg(target_os = "linux")]
 use crate::kernel::landlock::enforce_landlock;
+#[cfg(target_os = "macos")]
+use crate::kernel::macos_seatbelt::build_sbpl_profile;
+#[cfg(target_os = "linux")]
 use crate::kernel::namespaces::enter_airgapped_network_namespace;
 use crate::kernel::rlimits::enforce_rlimits;
+#[cfg(target_os = "linux")]
 use crate::kernel::seccomp::{enforce_seccomp, SeccompNetMode};
 use crate::mcp_firewall::{McpFirewall, McpFirewallConfig};
 use crate::policy::SandboxPolicy;
@@ -32,7 +40,7 @@ pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
     let prog = &policy.command[0];
     let args = &policy.command[1..];
 
-    // Optional Layer 5b: Start parent-side L7 Domain/SNI/Anti-SSRF Egress Proxy
+    // Optional Layer 6: Start parent-side L7 Domain/SNI/Anti-SSRF Egress Proxy
     let proxy_handle = if policy.uses_domain_proxy() {
         let handle = start_egress_proxy(
             EgressProxyConfig {
@@ -52,7 +60,9 @@ pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
         "ENFORCED",
         prog,
         &format!(
-            "landlock={} seccomp={} deny_net={} l7_proxy_port={:?} clean_env={} mcp_firewall={}",
+            "os={} arch={} landlock={} seccomp={} deny_net={} l7_proxy_port={:?} clean_env={} mcp_firewall={}",
+            env::consts::OS,
+            env::consts::ARCH,
             policy.enforce_landlock,
             policy.enforce_seccomp,
             policy.deny_net,
@@ -62,8 +72,29 @@ pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
         ),
     );
 
-    let mut cmd = Command::new(prog);
-    cmd.args(args);
+    let resolved_exe = resolve_executable_path(prog);
+
+    #[cfg(target_os = "linux")]
+    let mut cmd = {
+        let mut c = Command::new(prog);
+        c.args(args);
+        c
+    };
+
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        if policy.enforce_landlock {
+            let sb_cfg = policy.to_seatbelt_config(proxy_port, resolved_exe.clone());
+            let sbpl = build_sbpl_profile(&sb_cfg);
+            let mut c = Command::new("/usr/bin/sandbox-exec");
+            c.arg("-p").arg(sbpl).arg(prog).args(args);
+            c
+        } else {
+            let mut c = Command::new(prog);
+            c.args(args);
+            c
+        }
+    };
 
     // Layer 1: Clean Environment Secret Stripping
     if policy.clean_env {
@@ -75,7 +106,7 @@ pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
         }
     }
 
-    // Force HTTP/HTTPS libraries in the child through our Landlock-locked local L7 egress proxy
+    // Force HTTP/HTTPS libraries in the child through our kernel-locked local L7 egress proxy
     if let Some(p) = proxy_port {
         let proxy_url = format!("http://127.0.0.1:{}", p);
         cmd.env("HTTP_PROXY", &proxy_url);
@@ -99,54 +130,66 @@ pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
             .stderr(Stdio::inherit());
     }
 
-    // Clone configs to move into `pre_exec` (runs inside child process before `execve`)
-    let deny_net = policy.deny_net;
-    let rlimits = policy.rlimits.clone();
-    let do_landlock = policy.enforce_landlock;
-    let mut ll_cfg = policy.to_landlock_config(proxy_port);
-    // Auto-authorize read+exec for ONLY the resolved target binary file so binaries outside
-    // `/usr`/`/bin` (e.g. user-local `node` or `.venv/bin/python`) can `execve()` without
-    // exposing `/home`, `~/.ssh`, or sibling files.
-    if let Some(exec_path) = resolve_executable_path(prog) {
-        if !ll_cfg.allow_read.contains(&exec_path) {
-            ll_cfg.allow_read.push(exec_path);
+    // Platform-specific irreversible kernel enforcement inside `pre_exec`
+    #[cfg(target_os = "linux")]
+    {
+        let deny_net = policy.deny_net;
+        let rlimits = policy.rlimits.clone();
+        let do_landlock = policy.enforce_landlock;
+        let mut ll_cfg = policy.to_landlock_config(proxy_port);
+        if let Some(exec_path) = resolved_exe {
+            if !ll_cfg.allow_read.contains(&exec_path) {
+                ll_cfg.allow_read.push(exec_path);
+            }
+        }
+        let do_seccomp = policy.enforce_seccomp;
+        let seccomp_net_mode = if deny_net {
+            SeccompNetMode::DenyAll
+        } else if proxy_port.is_some() {
+            SeccompNetMode::ProxyTcpIpv4Only
+        } else {
+            SeccompNetMode::Allow
+        };
+
+        unsafe {
+            cmd.pre_exec(move || {
+                // Layer 2: Unprivileged Airgapped Network Namespace
+                if deny_net {
+                    let _ = enter_airgapped_network_namespace();
+                }
+
+                // Layer 3: Kernel Resource Limits + Anti-Memory-Dump (PR_SET_DUMPABLE=0, RLIMIT_CORE=0)
+                enforce_rlimits(&rlimits)
+                    .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+
+                // Layer 4: Linux Landlock LSM (FS + TCP Port + IPC/Signal Scope)
+                if do_landlock {
+                    enforce_landlock(&ll_cfg)
+                        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+                }
+
+                // Layer 5: Hand-Assembled 64-bit Seccomp-BPF Syscall Firewall (MUST BE LAST!)
+                if do_seccomp {
+                    enforce_seccomp(seccomp_net_mode)
+                        .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
+                }
+
+                Ok(())
+            });
         }
     }
-    let do_seccomp = policy.enforce_seccomp;
-    let seccomp_net_mode = if deny_net {
-        SeccompNetMode::DenyAll
-    } else if proxy_port.is_some() {
-        SeccompNetMode::ProxyTcpIpv4Only
-    } else {
-        SeccompNetMode::Allow
-    };
 
-    unsafe {
-        cmd.pre_exec(move || {
-            // Layer 2: Unprivileged Airgapped Network Namespace (best-effort if kernel userns restricted,
-            //          backed up deterministically by Landlock TCP deny + Seccomp AF_INET deny!)
-            if deny_net {
-                let _ = enter_airgapped_network_namespace();
-            }
-
-            // Layer 3: Kernel Resource Limits + Anti-Memory-Dump (PR_SET_DUMPABLE=0, RLIMIT_CORE=0)
-            enforce_rlimits(&rlimits)
-                .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
-
-            // Layer 4: Linux Landlock LSM (FS + TCP Port + IPC/Signal Scope)
-            if do_landlock {
-                enforce_landlock(&ll_cfg)
+    #[cfg(target_os = "macos")]
+    {
+        let _ = resolved_exe;
+        let rlimits = policy.rlimits.clone();
+        unsafe {
+            cmd.pre_exec(move || {
+                enforce_rlimits(&rlimits)
                     .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
-            }
-
-            // Layer 5: Hand-Assembled x86_64 Seccomp-BPF Syscall Firewall (MUST BE LAST!)
-            if do_seccomp {
-                enforce_seccomp(seccomp_net_mode)
-                    .map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e))?;
-            }
-
-            Ok(())
-        });
+                Ok(())
+            });
+        }
     }
 
     let mut child = cmd
@@ -168,7 +211,7 @@ pub fn execute_sandboxed(policy: &SandboxPolicy) -> Result<i32, String> {
         return Ok(code);
     }
 
-    // Layer 6: Live Streaming Rust MCP JSON-RPC 2.0 Firewall Bridge
+    // Layer 7: Live Streaming Rust MCP JSON-RPC 2.0 Firewall Bridge
     let child_stdin = child.stdin.take().ok_or("Missing child stdin pipe")?;
     let child_stdout = child.stdout.take().ok_or("Missing child stdout pipe")?;
 

@@ -2,7 +2,10 @@
 
 use std::path::PathBuf;
 
+#[cfg(target_os = "linux")]
 use crate::kernel::landlock::LandlockConfig;
+#[cfg(target_os = "macos")]
+use crate::kernel::macos_seatbelt::SeatbeltConfig;
 use crate::kernel::rlimits::ResourceLimits;
 
 /// Sensitive credential environment variable prefixes stripped by `--clean-env`.
@@ -79,6 +82,7 @@ impl SandboxPolicy {
         !self.allow_domains.is_empty() && !self.deny_net
     }
 
+    #[cfg(target_os = "linux")]
     pub fn to_landlock_config(&self, proxy_port: Option<u16>) -> LandlockConfig {
         let restrict_net_ports = self.deny_net
             || proxy_port.is_some()
@@ -110,6 +114,31 @@ impl SandboxPolicy {
                 self.allow_bind_ports.clone()
             },
             enforce_ipc_scope: self.enforce_ipc_scope,
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn to_seatbelt_config(
+        &self,
+        proxy_port: Option<u16>,
+        exec_path: Option<PathBuf>,
+    ) -> SeatbeltConfig {
+        SeatbeltConfig {
+            allow_read: self.allow_read.clone(),
+            allow_rw: self.allow_rw.clone(),
+            deny_net: self.deny_net,
+            proxy_port,
+            allow_connect_tcp_ports: if self.deny_net {
+                Vec::new()
+            } else {
+                self.allow_tcp_ports.clone()
+            },
+            allow_bind_tcp_ports: if self.deny_net {
+                Vec::new()
+            } else {
+                self.allow_bind_ports.clone()
+            },
+            exec_path,
         }
     }
 
