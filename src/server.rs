@@ -13,6 +13,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,6 +21,15 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::audit_log::{json_escape, AuditLogger};
 use crate::control_plane::{hmac_sha256_hex, verify_hmac_sha256, OrgPolicyBundle};
 use crate::mcp_config::{parse_json, JsonVal};
+
+const MAX_CONCURRENT_CONNS: usize = 64;
+
+struct ConnGuard(Arc<AtomicUsize>);
+impl Drop for ConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 pub struct ServerConfig {
     pub bind_addr: String,
@@ -99,14 +109,32 @@ pub fn run_control_plane_server(cfg: ServerConfig) -> Result<(), String> {
 
     println!("AEGIS_SERVER_LISTENING=http://{}", actual_addr);
     println!(
-        "AEGIS-JAIL Enterprise Control Plane v3.0.0 | Org: {} | Dashboard: http://{}/",
-        cfg.org_name, actual_addr
+        "AEGIS Control Plane v{} | Org: {} | Dashboard: http://{}/",
+        env!("CARGO_PKG_VERSION"),
+        cfg.org_name,
+        actual_addr
     );
     let _ = std::io::stdout().flush();
 
-    for stream in listener.incoming().flatten() {
+    let active_conns = Arc::new(AtomicUsize::new(0));
+    for mut stream in listener.incoming().flatten() {
+        let prev = active_conns.fetch_add(1, Ordering::AcqRel);
+        if prev >= MAX_CONCURRENT_CONNS {
+            active_conns.fetch_sub(1, Ordering::AcqRel);
+            let _ = write_response(
+                &mut stream,
+                503,
+                "Service Unavailable",
+                "application/json",
+                "{\"error\":\"too many concurrent connections\"}",
+                &[],
+            );
+            continue;
+        }
         let ctx_c = Arc::clone(&ctx);
+        let guard = ConnGuard(Arc::clone(&active_conns));
         thread::spawn(move || {
+            let _g = guard;
             handle_http_connection(stream, &ctx_c);
         });
     }
@@ -172,6 +200,28 @@ fn handle_http_connection(mut stream: TcpStream, ctx: &AppContext) {
             );
         }
         ("POST", "/api/v1/policy") => {
+            if !check_same_origin(&headers) {
+                let _ = write_response(
+                    &mut stream,
+                    403,
+                    "Forbidden",
+                    "application/json",
+                    "{\"error\":\"cross-origin policy mutation rejected\"}",
+                    &[],
+                );
+                return;
+            }
+            if !check_org_key(&headers, &ctx.org_key) {
+                let _ = write_response(
+                    &mut stream,
+                    401,
+                    "Unauthorized",
+                    "application/json",
+                    "{\"error\":\"invalid or missing X-Aegis-Org-Key\"}",
+                    &[],
+                );
+                return;
+            }
             let parsed = match parse_json(&body) {
                 Ok(v) => v,
                 Err(e) => {
@@ -215,15 +265,39 @@ fn handle_http_connection(mut stream: TcpStream, ctx: &AppContext) {
                 "sha256={}",
                 hmac_sha256_hex(ctx.org_key.as_bytes(), body_json.as_bytes())
             );
-            ctx.ledger.record(
-                "POLICY_UPDATED",
-                "SIGNED",
-                &st.policy.policy_version,
-                &format!(
-                    "domains={:?} deny_tools={:?}",
-                    st.policy.allow_domains, st.policy.deny_tools
-                ),
+            let detail = format!(
+                "domains={:?} deny_tools={:?} airgap={} mcp_fw={}",
+                st.policy.allow_domains,
+                st.policy.deny_tools,
+                st.policy.enforce_deny_net,
+                st.policy.require_mcp_firewall
             );
+            let ledger_hash = ctx.ledger.record(
+                "POLICY_UPDATED",
+                "ALLOW",
+                &st.policy.policy_version,
+                &detail,
+            );
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            st.total_events += 1;
+            if st.recent_events.len() >= 150 {
+                st.recent_events.pop_back();
+            }
+            let policy_ver = st.policy.policy_version.clone();
+            st.recent_events.push_front(FleetEvent {
+                ts_sec: now,
+                endpoint_id: "control-plane".to_string(),
+                os: std::env::consts::OS.to_string(),
+                arch: std::env::consts::ARCH.to_string(),
+                event_type: "POLICY_UPDATED".to_string(),
+                verdict: "ALLOW".to_string(),
+                subject: policy_ver,
+                detail,
+                ledger_hash,
+            });
             let _ = write_response(
                 &mut stream,
                 200,
@@ -378,17 +452,38 @@ fn handle_http_connection(mut stream: TcpStream, ctx: &AppContext) {
             let _ = write_response(&mut stream, 201, "Created", "application/json", &resp, &[]);
         }
         ("GET", "/api/v1/overview") => {
+            if !check_org_key(&headers, &ctx.org_key) {
+                let _ = write_response(
+                    &mut stream,
+                    401,
+                    "Unauthorized",
+                    "application/json",
+                    "{\"error\":\"invalid or missing X-Aegis-Org-Key\"}",
+                    &[],
+                );
+                return;
+            }
             let st = ctx.state.lock().unwrap();
             let head = ctx.ledger.head_hash();
             let json = serialize_overview_json(&st, &head);
             let _ = write_response(&mut stream, 200, "OK", "application/json", &json, &[]);
         }
         ("GET", "/api/v1/audit/export") => {
-            let content = ctx
-                .ledger_path
-                .as_ref()
-                .and_then(|p| fs::read_to_string(p).ok())
-                .unwrap_or_default();
+            if !check_org_key(&headers, &ctx.org_key) {
+                let _ = write_response(
+                    &mut stream,
+                    401,
+                    "Unauthorized",
+                    "application/json",
+                    "{\"error\":\"invalid or missing X-Aegis-Org-Key\"}",
+                    &[],
+                );
+                return;
+            }
+            let content = match ctx.ledger_path.as_ref() {
+                Some(p) => fs::read_to_string(p).unwrap_or_default(),
+                None => ctx.ledger.export_mem_jsonl(),
+            };
             let _ = write_response(
                 &mut stream,
                 200,
@@ -414,12 +509,40 @@ fn handle_http_connection(mut stream: TcpStream, ctx: &AppContext) {
     }
 }
 
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn check_org_key(headers: &[(String, String)], expected: &str) -> bool {
     headers
         .iter()
         .find(|(k, _)| k == "x-aegis-org-key")
-        .map(|(_, v)| v.trim() == expected)
+        .map(|(_, v)| ct_eq(v.trim().as_bytes(), expected.as_bytes()))
         .unwrap_or(false)
+}
+
+fn check_same_origin(headers: &[(String, String)]) -> bool {
+    let origin = match headers.iter().find(|(k, _)| k == "origin") {
+        Some((_, v)) => v.trim(),
+        None => return true,
+    };
+    let host = match headers.iter().find(|(k, _)| k == "host") {
+        Some((_, v)) => v.trim(),
+        None => return false,
+    };
+    let origin_host = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"))
+        .unwrap_or("")
+        .trim_end_matches('/');
+    !origin_host.is_empty() && origin_host.eq_ignore_ascii_case(host)
 }
 
 fn serialize_str_array(items: &[String]) -> String {
@@ -557,7 +680,7 @@ fn write_response(
     extra_headers: &[(&str, &str)],
 ) -> std::io::Result<()> {
     let mut head = format!(
-        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n",
+        "HTTP/1.1 {} {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n",
         code,
         status,
         content_type,
@@ -715,16 +838,49 @@ fn render_dashboard_html() -> String {
   /* Two-column body */
   .cols {
     display:grid;
-    grid-template-columns:1.25fr 0.95fr;
+    grid-template-columns:minmax(0, 1.25fr) minmax(0, 0.95fr);
     gap:20px;
     margin-bottom:24px;
     align-items:start;
   }
+  .cols > * { min-width:0; }
   .card {
     background:var(--surface);
     border:1px solid var(--line);
     border-radius:3px;
+    min-width:0;
   }
+  .auth-gate {
+    max-width:460px;
+    margin:72px auto;
+    background:var(--surface);
+    border:1px solid var(--line);
+    border-radius:3px;
+    padding:28px;
+  }
+  .auth-gate h2 {
+    margin:0 0 8px;
+    font-size:18px;
+    font-weight:600;
+    letter-spacing:-0.02em;
+  }
+  .auth-gate p {
+    margin:0 0 18px;
+    font-size:13px;
+    color:var(--ink-2);
+  }
+  input[type=password] {
+    font-family:"IBM Plex Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    font-size:12px;
+    border:1px solid var(--line-strong);
+    border-radius:3px;
+    padding:9px 10px;
+    background:var(--paper);
+    color:var(--ink);
+    width:100%;
+    outline:none;
+  }
+  input[type=password]:focus { border-color:var(--ink); background:var(--surface); }
   .card-head {
     padding:14px 20px;
     border-bottom:1px solid var(--line);
@@ -985,14 +1141,31 @@ fn render_dashboard_html() -> String {
         <span class="sub-tag mono">Control Plane</span>
       </div>
       <div class="bar-right mono">
-        <span class="pill" id="orgPill">Org: Connecting...</span>
-        <span class="pill" id="livePill"><span class="dot" id="liveDot"></span><span id="liveText">Live</span></span>
-        <a href="/api/v1/audit/export"><button class="sec sm" type="button">Export SHA-256 Ledger</button></a>
+        <span class="pill" id="orgPill">Org: Locked</span>
+        <span class="pill" id="livePill"><span class="dot off" id="liveDot"></span><span id="liveText">Locked</span></span>
+        <button class="sec sm" type="button" id="exportBtn" onclick="exportLedger()" style="display:none;">Export SHA-256 Ledger</button>
+        <button class="sec sm" type="button" id="lockBtn" onclick="lockSession()" style="display:none;">Lock</button>
       </div>
     </div>
   </header>
 
-  <main class="wrap">
+  <section class="auth-gate" id="authGate">
+    <div class="card-meta mono" style="margin-bottom:8px;">CONTROL PLANE AUTHENTICATION</div>
+    <h2>Enter Organization Key</h2>
+    <p>All Control Plane reads, policy signatures, and SHA-256 ledger exports require your server <code>--org-key</code>. Stored in memory for this browser tab only (<code>sessionStorage</code>).</p>
+    <form onsubmit="unlock(event)">
+      <div class="field">
+        <label class="mono" for="orgKeyInput">X-Aegis-Org-Key</label>
+        <input type="password" id="orgKeyInput" placeholder="Enter --org-key secret" autocomplete="off" required />
+      </div>
+      <div class="form-actions">
+        <button type="submit">Unlock Control Plane</button>
+        <span class="save-msg err mono" id="authErr"></span>
+      </div>
+    </form>
+  </section>
+
+  <main class="wrap" id="appMain" style="display:none;">
     <section class="kpis mono">
       <div class="kpi">
         <div class="kpi-k">Enrolled Endpoints</div>
@@ -1130,6 +1303,66 @@ let enrollPinned = null;
 let currentFilter = 'ALL';
 let cachedEvents = [];
 let latestLedgerHead = '';
+let orgKey = sessionStorage.getItem('aegis_org_key') || '';
+
+function authHeaders(extra) {
+  return Object.assign({ 'X-Aegis-Org-Key': orgKey }, extra || {});
+}
+
+function showLocked(errMsg) {
+  document.getElementById('authGate').style.display = 'block';
+  document.getElementById('appMain').style.display = 'none';
+  document.getElementById('exportBtn').style.display = 'none';
+  document.getElementById('lockBtn').style.display = 'none';
+  document.getElementById('orgPill').textContent = 'Org: Locked';
+  document.getElementById('liveDot').className = 'dot off';
+  document.getElementById('liveText').textContent = 'Locked';
+  if (errMsg) document.getElementById('authErr').textContent = errMsg;
+}
+
+function showUnlocked() {
+  document.getElementById('authGate').style.display = 'none';
+  document.getElementById('appMain').style.display = 'block';
+  document.getElementById('exportBtn').style.display = 'inline-block';
+  document.getElementById('lockBtn').style.display = 'inline-block';
+  document.getElementById('authErr').textContent = '';
+}
+
+async function unlock(e) {
+  e.preventDefault();
+  const v = (document.getElementById('orgKeyInput').value || '').trim();
+  if (!v) return;
+  orgKey = v;
+  sessionStorage.setItem('aegis_org_key', orgKey);
+  policyLoaded = false;
+  await refresh();
+}
+
+function lockSession() {
+  orgKey = '';
+  policyLoaded = false;
+  sessionStorage.removeItem('aegis_org_key');
+  document.getElementById('orgKeyInput').value = '';
+  showLocked('');
+}
+
+async function exportLedger() {
+  if (!orgKey) return showLocked('Authentication required');
+  try {
+    const r = await fetch('/api/v1/audit/export', { headers: authHeaders() });
+    if (r.status === 401) return lockSession();
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'aegis-fleet-ledger.jsonl';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (e) {}
+}
 
 function esc(s) {
   return String(s || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -1214,10 +1447,21 @@ function renderEvents() {
 }
 
 async function refresh() {
+  if (!orgKey) {
+    showLocked('');
+    return;
+  }
   try {
-    const r = await fetch('/api/v1/overview');
+    const r = await fetch('/api/v1/overview', { headers: authHeaders() });
+    if (r.status === 401) {
+      sessionStorage.removeItem('aegis_org_key');
+      orgKey = '';
+      showLocked('Invalid organization key (401 Unauthorized)');
+      return;
+    }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const d = await r.json();
+    showUnlocked();
 
     document.getElementById('orgPill').textContent = `Org: ${d.org_name}`;
     document.getElementById('liveDot').className = 'dot';
@@ -1282,9 +1526,14 @@ async function savePolicy() {
   try {
     const r = await fetch('/api/v1/policy', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
     });
+    if (r.status === 401) {
+      lockSession();
+      showLocked('Session expired or invalid key (401)');
+      return;
+    }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const updated = await r.json();
     policyLoaded = false;

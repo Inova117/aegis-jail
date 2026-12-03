@@ -9,13 +9,13 @@
   <meta property="og:site_name" content="AEGIS" />
   <meta property="og:url" content="https://aegisjail.dev/" />
   <meta property="og:title" content="AEGIS — Kernel Isolation for AI Agents and MCP Servers" />
-  <meta property="og:description" content="Single ~650 KB zero-dependency Rust binary enforcing Linux Landlock + Seccomp-BPF, macOS XNU Seatbelt, L7 domain + TLS SNI egress, MCP firewall, and Enterprise Control Plane." />
+  <meta property="og:description" content="Single <850 KB zero-dependency Rust binary enforcing Linux Landlock + Seccomp-BPF, macOS XNU Seatbelt, L7 domain + TLS SNI egress, MCP firewall, and Enterprise Control Plane." />
   <meta property="og:image" content="https://aegisjail.dev/og-card.png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="AEGIS — Kernel Isolation for AI Agents and MCP Servers" />
-  <meta name="twitter:description" content="Single ~650 KB zero-dependency Rust binary. Linux Landlock + Seccomp-BPF, macOS XNU Seatbelt, L7 TLS SNI proxy, MCP firewall, and Control Plane." />
+  <meta name="twitter:description" content="Single <850 KB zero-dependency Rust binary. Linux Landlock + Seccomp-BPF, macOS XNU Seatbelt, L7 TLS SNI proxy, MCP firewall, and Control Plane." />
   <meta name="twitter:image" content="https://aegisjail.dev/og-card.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0a'/%3E%3Cpath d='M8 8h7v3h-4v10h4v3H8V8zm9 0h7v16h-7v-3h4V11h-4V8z' fill='%23fafaf9'/%3E%3C/svg%3E" />
   <style>
@@ -259,7 +259,7 @@
     .demo-box img { width: 100%; display: block; }
 
     /* Sections */
-    section { padding: 64px 0; border-bottom: 1px solid var(--line); }
+    section { padding: 64px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 72px; }
     .sec-grid {
       display: grid;
       grid-template-columns: 280px 1fr;
@@ -389,7 +389,7 @@
         <a href="#control-plane">Control Plane</a>
         <a href="#pilot">Enterprise</a>
         <a class="keep" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">GitHub</a>
-        <span class="ver mono">v3.0.1</span>
+        <span class="ver mono">v3.0.2</span>
       </nav>
     </div>
   </header>
@@ -397,10 +397,10 @@
   <main class="wrap">
     <div class="hero">
       <div>
-        <div class="eyebrow mono">Linux x86_64 · Linux ARM64 · macOS XNU</div>
+        <div class="eyebrow mono">Linux x86_64 · Linux ARM64 · macOS Intel &amp; Apple Silicon</div>
         <h1>Kernel isolation for AI agents and MCP servers.</h1>
         <p class="lead">
-          AEGIS enforces filesystem allowlists, L7 domain + TLS SNI egress, and JSON-RPC 2.0 inspection directly inside the Linux and macOS kernels. Single ~650 KB zero-dependency Rust binary. No Docker, no VM, no root.
+          AEGIS enforces filesystem allowlists, L7 domain + TLS SNI egress, and JSON-RPC 2.0 inspection directly inside the Linux and macOS kernels. Single &lt;850 KB static zero-dependency Rust binary. No Docker, no VM, no root.
         </p>
         <div class="actions">
           <a class="btn btn-solid" href="#pilot">Request Design Partner Pilot</a>
@@ -450,16 +450,16 @@
 
     <div class="metrics mono">
       <div class="metric">
-        <div class="m-val">~650 KB</div>
-        <div class="m-lbl">Single binary · 0 Cargo crates</div>
+        <div class="m-val">&lt;850 KB</div>
+        <div class="m-lbl">Static binary · 0 Cargo crates</div>
       </div>
       <div class="metric">
         <div class="m-val">1.69 ms</div>
         <div class="m-lbl">Linux kernel launch overhead</div>
       </div>
       <div class="metric">
-        <div class="m-val">3 OSes</div>
-        <div class="m-lbl">Live kernel CI · zero mocks</div>
+        <div class="m-val">2 OSes · 4 Targets</div>
+        <div class="m-lbl">Linux &amp; macOS CI · zero mocks</div>
       </div>
       <div class="metric">
         <div class="m-val">Apache-2.0</div>
@@ -469,11 +469,11 @@
 
     <div class="demo-sec">
       <div class="figure-head mono">
-        <span>FIG 01 — UNEDITED EXECUTION OF `bash examples/demo.sh` ON LINUX 7.0.11</span>
+        <span>FIG 01 — UNEDITED EXECUTION OF <code>bash examples/demo.sh</code> ON LINUX 7.0.11</span>
         <a class="ul" href="https://github.com/Inova117/aegis-jail/blob/main/examples/demo.sh" target="_blank" rel="noopener">View script</a>
       </div>
       <div class="demo-box">
-        <img src="https://raw.githubusercontent.com/Inova117/aegis-jail/main/assets/aegis-jail-demo.gif" alt="AEGIS live Linux kernel enforcement capture" />
+        <img src="https://raw.githubusercontent.com/Inova117/aegis-jail/main/assets/aegis-jail-demo.gif" alt="AEGIS live Linux kernel enforcement capture" loading="lazy" />
       </div>
     </div>
 
@@ -578,11 +578,11 @@
         </div>
         <div>
           <div class="figure-head mono">
-            <span>FIG 02 — LIVE ENTERPRISE CONTROL PLANE (`aegis-run server`)</span>
-            <span>Zero external dependencies</span>
+            <span>FIG 02 — LIVE ENTERPRISE CONTROL PLANE (<code>aegis-run server</code>)</span>
+            <span>Org-key authenticated · zero external crates</span>
           </div>
           <div style="border:1px solid var(--line-strong);border-radius:3px;background:var(--surface);overflow:hidden;margin-bottom:20px;">
-            <img src="./control-plane.png" alt="AEGIS Enterprise Control Plane live web dashboard" style="width:100%;display:block;" />
+            <img src="./control-plane.png" alt="AEGIS Enterprise Control Plane live web dashboard" style="width:100%;display:block;" loading="lazy" />
           </div>
 <pre><code><span class="c"># 1. Start the self-hosted Control Plane + live SOC Dashboard</span>
 aegis-run server \
@@ -626,7 +626,7 @@ aegis-run \
               <li>Linux x86_64, ARM64 &amp; macOS</li>
               <li>SHA-256 tamper-evident ledger</li>
             </ul>
-            <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail/releases/tag/v3.0.1" target="_blank" rel="noopener">Download v3.0.1</a>
+            <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail/releases/tag/v3.0.2" target="_blank" rel="noopener">Download v3.0.2</a>
           </div>
           <div class="col-box">
             <div class="sec-kicker mono">Design Partners · 30-Day Pilot</div>

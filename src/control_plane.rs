@@ -115,8 +115,12 @@ fn http_request(
 
     let payload = body.unwrap_or("");
     let mut req = format!(
-        "{} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nUser-Agent: aegis-run/3.0.0\r\n",
-        method, full_path, host, port
+        "{} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\nUser-Agent: aegis-run/{}\r\n",
+        method,
+        full_path,
+        host,
+        port,
+        env!("CARGO_PKG_VERSION")
     );
     if let Some(key) = org_key {
         let sig = hmac_sha256_hex(key.as_bytes(), payload.as_bytes());

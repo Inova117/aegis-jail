@@ -1107,11 +1107,16 @@ fn test_enterprise_control_plane_signed_policy_and_live_fleet_telemetry() {
         .to_string();
     let host_port = base_url.strip_prefix("http://").unwrap().to_string();
 
-    let http_get = |path: &str| -> String {
+    let http_req = |method: &str, path: &str, extra_headers: &str, body: &str| -> String {
         let mut s = TcpStream::connect(&host_port).expect("connect control plane");
         let req = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
-            path, host_port
+            "{} {} HTTP/1.1\r\nHost: {}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+            method,
+            path,
+            host_port,
+            extra_headers,
+            body.len(),
+            body
         );
         s.write_all(req.as_bytes()).unwrap();
         let mut resp = String::new();
@@ -1119,12 +1124,57 @@ fn test_enterprise_control_plane_signed_policy_and_live_fleet_telemetry() {
         resp
     };
 
-    // 2. Verify live SOC Web Dashboard HTML is served at GET /
-    let dash = http_get("/");
+    // 2. Verify live SOC Web Dashboard HTML is served at GET / with security headers
+    let dash = http_req("GET", "/", "", "");
     assert!(
-        dash.contains("200 OK") && dash.contains("AEGIS — Enterprise Control Plane"),
-        "expected SOC dashboard HTML, got {}",
+        dash.contains("200 OK")
+            && dash.contains("AEGIS — Enterprise Control Plane")
+            && dash.contains("X-Frame-Options: DENY"),
+        "expected SOC dashboard HTML with security headers, got {}",
         &dash[..dash.len().min(300)]
+    );
+
+    // 2b. Security regression checks: unauthenticated overview/export/policy MUST be 401,
+    //     and cross-origin policy mutation MUST be 403 even with valid org key!
+    assert!(
+        http_req("GET", "/api/v1/overview", "", "").contains("401 Unauthorized"),
+        "unauthenticated /api/v1/overview MUST return 401"
+    );
+    assert!(
+        http_req("GET", "/api/v1/audit/export", "", "").contains("401 Unauthorized"),
+        "unauthenticated /api/v1/audit/export MUST return 401"
+    );
+    assert!(
+        http_req(
+            "POST",
+            "/api/v1/policy",
+            "Content-Type: application/json\r\n",
+            "{\"allow_domains\":[\"evil.com\"]}"
+        )
+        .contains("401 Unauthorized"),
+        "unauthenticated POST /api/v1/policy MUST return 401"
+    );
+    assert!(
+        http_req(
+            "POST",
+            "/api/v1/policy",
+            "X-Aegis-Org-Key: fleet-secret-2026\r\nOrigin: https://evil.example\r\nContent-Type: application/json\r\n",
+            "{\"allow_domains\":[\"evil.com\"]}"
+        )
+        .contains("403 Forbidden"),
+        "cross-origin POST /api/v1/policy MUST return 403"
+    );
+
+    // 2c. Fail-closed check: starting `aegis-run server` without --org-key MUST fail with exit code 2
+    let no_key = Command::new(aegis_bin())
+        .args(["server", "--bind", "127.0.0.1:0"])
+        .env_remove("AEGIS_ORG_KEY")
+        .output()
+        .unwrap();
+    assert_eq!(
+        no_key.status.code(),
+        Some(2),
+        "aegis-run server without --org-key must fail closed"
     );
 
     // 3. Wrong org key MUST be rejected before launching child
@@ -1187,8 +1237,9 @@ print("CP_BLOCK=" + resp.splitlines()[0])
         .unwrap();
     assert_eq!(audit_out.status.code(), Some(2));
 
-    // 6. Verify live fleet posture overview reflects enrolled endpoint, blocks & shadow-MCP risks
-    let overview = http_get("/api/v1/overview");
+    // 6. Verify authenticated live fleet posture overview reflects enrolled endpoint, blocks & shadow-MCP risks
+    let auth_hdr = "X-Aegis-Org-Key: fleet-secret-2026\r\n";
+    let overview = http_req("GET", "/api/v1/overview", auth_hdr, "");
     assert!(
         overview.contains("\"org_name\":\"AcmeSec\""),
         "overview={}",
@@ -1208,6 +1259,25 @@ print("CP_BLOCK=" + resp.splitlines()[0])
         overview.contains("\"shadow_mcp_findings\":1"),
         "expected 1 shadow-MCP finding in fleet overview, got {}",
         overview
+    );
+
+    // 6b. Authenticated same-origin policy mutation + authenticated ledger export
+    let pol_upd = http_req(
+        "POST",
+        "/api/v1/policy",
+        "X-Aegis-Org-Key: fleet-secret-2026\r\nContent-Type: application/json\r\n",
+        "{\"allow_domains\":[\"localhost\"],\"deny_tools\":[\"exec_shell\"],\"enforce_deny_net\":false,\"require_mcp_firewall\":true}",
+    );
+    assert!(
+        pol_upd.contains("200 OK") && pol_upd.contains("\"policy_version\":\"v2\""),
+        "authenticated policy update failed: {}",
+        pol_upd
+    );
+    let exported = http_req("GET", "/api/v1/audit/export", auth_hdr, "");
+    assert!(
+        exported.contains("200 OK") && exported.contains("POLICY_UPDATED"),
+        "authenticated audit export failed: {}",
+        exported
     );
 
     // 7. Verify the central fleet SHA-256 hash-chained ledger passes offline verification

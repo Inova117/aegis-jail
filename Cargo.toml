@@ -1,6 +1,6 @@
 [package]
 name = "aegis-jail"
-version = "3.0.1"
+version = "3.0.2"
 edition = "2021"
 description = "Zero-dependency pure-Rust cross-platform kernel sandbox (Linux Landlock LSM + Seccomp-BPF / macOS XNU Seatbelt), unbypassable L7 domain/SNI egress firewall, and streaming MCP JSON-RPC 2.0 proxy for AI agents."
 license = "Apache-2.0"

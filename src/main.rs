@@ -1,4 +1,4 @@
-//! AEGIS-JAIL (`aegis-run`) v3.0.1
+//! AEGIS-JAIL (`aegis-run`) v3.0.2
 //! Zero-Dependency Pure-Rust Cross-Platform Kernel Sandbox (Linux Landlock+Seccomp / macOS Seatbelt),
 //! L7 Domain/SNI Egress Proxy & MCP JSON-RPC 2.0 Firewall for AI Agents.
 
@@ -322,7 +322,9 @@ fn cmd_audit_mcp(args: &[String]) -> i32 {
 fn cmd_server(args: &[String]) -> i32 {
     let mut bind_addr = "127.0.0.1:8787".to_string();
     let mut org_name = "AEGIS Enterprise".to_string();
-    let mut org_key = env::var("AEGIS_ORG_KEY").unwrap_or_else(|_| "aegis-dev-org-key".to_string());
+    let mut org_key: Option<String> = env::var("AEGIS_ORG_KEY")
+        .ok()
+        .filter(|k| !k.trim().is_empty());
     let mut ledger_path: Option<PathBuf> = None;
     let mut allow_domains: Vec<String> = Vec::new();
     let mut deny_tools: Vec<String> = Vec::new();
@@ -342,7 +344,7 @@ fn cmd_server(args: &[String]) -> i32 {
             }
             "--org-key" => {
                 i += 1;
-                org_key = args.get(i).expect("--org-key needs KEY").clone();
+                org_key = Some(args.get(i).expect("--org-key needs KEY").clone());
             }
             "--ledger" => {
                 i += 1;
@@ -377,6 +379,14 @@ fn cmd_server(args: &[String]) -> i32 {
         }
         i += 1;
     }
+
+    let org_key = match org_key.filter(|k| !k.trim().is_empty()) {
+        Some(k) => k,
+        None => {
+            eprintln!("ERROR: --org-key <KEY> (or AEGIS_ORG_KEY env var) is required to start the Control Plane (fail-closed).");
+            return 2;
+        }
+    };
 
     let cfg = ServerConfig {
         bind_addr,

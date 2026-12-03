@@ -4,10 +4,10 @@ set -eu
 # AEGIS (`aegis-run`) — 1-Line Verified Binary Installer (Static Linux x86_64/ARM64 + macOS x86_64/Apple Silicon)
 # Usage:
 #   curl -fsSL https://aegisjail.dev/get.sh | sh
-#   AEGIS_VERSION=v3.0.1 AEGIS_INSTALL_DIR=~/.local/bin sh get.sh
+#   AEGIS_VERSION=v3.0.2 AEGIS_INSTALL_DIR=~/.local/bin sh get.sh
 
 REPO="Inova117/aegis-jail"
-VERSION="${AEGIS_VERSION:-v3.0.1}"
+VERSION="${AEGIS_VERSION:-v3.0.2}"
 INSTALL_DIR="${AEGIS_INSTALL_DIR:-$HOME/.local/bin}"
 
 OS="$(uname -s)"

@@ -122,6 +122,7 @@ struct LedgerState {
     index: u64,
     prev_hash: String,
     file: Option<File>,
+    mem_lines: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -171,6 +172,7 @@ impl AuditLogger {
                     index,
                     prev_hash,
                     file: Some(file),
+                    mem_lines: Vec::new(),
                 }),
                 telemetry,
             });
@@ -181,6 +183,7 @@ impl AuditLogger {
                 index: 0,
                 prev_hash,
                 file: None,
+                mem_lines: Vec::new(),
             }),
             telemetry,
         })
@@ -208,6 +211,8 @@ impl AuditLogger {
             if let Some(ref mut f) = st.file {
                 let _ = f.write_all(line.as_bytes());
                 let _ = f.flush();
+            } else if st.mem_lines.len() < 5000 {
+                st.mem_lines.push(line);
             }
             st.index += 1;
             st.prev_hash = entry_hash.clone();
@@ -231,6 +236,10 @@ impl AuditLogger {
 
     pub fn head_hash(&self) -> String {
         self.state.lock().unwrap().prev_hash.clone()
+    }
+
+    pub fn export_mem_jsonl(&self) -> String {
+        self.state.lock().unwrap().mem_lines.concat()
     }
 }
 
