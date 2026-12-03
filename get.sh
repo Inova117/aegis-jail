@@ -1,13 +1,13 @@
 #!/usr/bin/env sh
 set -eu
 
-# AEGIS-JAIL (`aegis-run`) — 1-Line Verified Binary Installer (Linux x86_64, Linux ARM64, macOS)
+# AEGIS (`aegis-run`) — 1-Line Verified Binary Installer (Static Linux x86_64/ARM64 + macOS x86_64/Apple Silicon)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh
-#   AEGIS_VERSION=v3.0.0 AEGIS_INSTALL_DIR=~/.local/bin sh get.sh
+#   curl -fsSL https://aegisjail.dev/get.sh | sh
+#   AEGIS_VERSION=v3.0.1 AEGIS_INSTALL_DIR=~/.local/bin sh get.sh
 
 REPO="Inova117/aegis-jail"
-VERSION="${AEGIS_VERSION:-v3.0.0}"
+VERSION="${AEGIS_VERSION:-v3.0.1}"
 INSTALL_DIR="${AEGIS_INSTALL_DIR:-$HOME/.local/bin}"
 
 OS="$(uname -s)"
@@ -16,8 +16,8 @@ ARCH="$(uname -m)"
 case "$OS" in
   Linux)
     case "$ARCH" in
-      x86_64|amd64) TARGET="x86_64-unknown-linux-gnu" ;;
-      aarch64|arm64) TARGET="aarch64-unknown-linux-gnu" ;;
+      x86_64|amd64) TARGET="x86_64-unknown-linux-musl" ;;
+      aarch64|arm64) TARGET="aarch64-unknown-linux-musl" ;;
       *)
         echo "Unsupported Linux architecture: $ARCH" >&2
         exit 1
@@ -26,7 +26,8 @@ case "$OS" in
     ;;
   Darwin)
     case "$ARCH" in
-      x86_64|arm64|aarch64) TARGET="x86_64-apple-darwin" ;;
+      arm64|aarch64) TARGET="aarch64-apple-darwin" ;;
+      x86_64) TARGET="x86_64-apple-darwin" ;;
       *)
         echo "Unsupported macOS architecture: $ARCH" >&2
         exit 1
@@ -34,7 +35,7 @@ case "$OS" in
     esac
     ;;
   *)
-    echo "Unsupported OS: $OS (currently supports Linux x86_64/ARM64 and macOS)" >&2
+    echo "Unsupported OS: $OS (supports Linux x86_64/ARM64 and macOS x86_64/Apple Silicon)" >&2
     exit 1
     ;;
 esac

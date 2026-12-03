@@ -1,4 +1,4 @@
-//! AEGIS-JAIL (`aegis-run`) v3.0.0
+//! AEGIS-JAIL (`aegis-run`) v3.0.1
 //! Zero-Dependency Pure-Rust Cross-Platform Kernel Sandbox (Linux Landlock+Seccomp / macOS Seatbelt),
 //! L7 Domain/SNI Egress Proxy & MCP JSON-RPC 2.0 Firewall for AI Agents.
 
@@ -29,11 +29,15 @@ use server::{run_control_plane_server, ServerConfig};
 
 fn print_usage() {
     eprintln!(
-        r#"AEGIS-JAIL (aegis-run v3.0.0) — Cross-Platform Kernel Sandbox (Linux/macOS), L7 Domain/SNI Proxy & MCP Firewall
-
+        concat!(
+            "AEGIS-JAIL (aegis-run v",
+            env!("CARGO_PKG_VERSION"),
+            ") — Cross-Platform Kernel Sandbox (Linux/macOS), L7 Domain/SNI Proxy & MCP Firewall\n",
+            r#"
 USAGE:
   aegis-run [OPTIONS] -- <COMMAND> [ARGS...]
   aegis-run probe
+  aegis-run --version
   aegis-run verify-log <AUDIT_LOG.jsonl>
   aegis-run audit-mcp [MCP_CONFIG.json] [--control-plane URL --org-key KEY]
   aegis-run wrap-mcp <MCP_CONFIG.json> [WRAP_OPTIONS]
@@ -75,11 +79,15 @@ EXAMPLES:
   aegis-run audit-mcp ~/.cursor/mcp.json
   aegis-run wrap-mcp ~/.cursor/mcp.json --allow-read ./repo --deny-net --mcp-firewall --in-place
 "#
+        )
     );
 }
 
 fn cmd_probe() -> i32 {
-    println!("AEGIS-JAIL v3.0.0 Host Kernel Security Probe");
+    println!(
+        "AEGIS-JAIL v{} Host Kernel Security Probe",
+        env!("CARGO_PKG_VERSION")
+    );
     println!(
         "  Platform:                {}/{}",
         env::consts::OS,
@@ -352,7 +360,13 @@ fn cmd_server(args: &[String]) -> i32 {
             }
             "--deny-tool" => {
                 i += 1;
-                deny_tools.push(args.get(i).expect("--deny-tool needs NAME").clone());
+                let raw = args.get(i).expect("--deny-tool needs NAME");
+                for part in raw.split(',') {
+                    let t = part.trim();
+                    if !t.is_empty() {
+                        deny_tools.push(t.to_string());
+                    }
+                }
             }
             "--deny-net" => enforce_deny_net = true,
             "--require-mcp-firewall" => require_mcp_firewall = true,
@@ -391,6 +405,11 @@ fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         print_usage();
+        process::exit(0);
+    }
+
+    if args[0] == "-V" || args[0] == "--version" {
+        println!("aegis-run {}", env!("CARGO_PKG_VERSION"));
         process::exit(0);
     }
 

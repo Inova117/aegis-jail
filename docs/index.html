@@ -5,6 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>AEGIS — Kernel Sandbox &amp; Control Plane for AI Agents</title>
   <meta name="description" content="Zero-dependency pure-Rust kernel sandbox (Linux Landlock + Seccomp-BPF and macOS XNU Seatbelt), L7 domain + TLS SNI egress proxy, MCP firewall, and Enterprise Control Plane." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="AEGIS" />
+  <meta property="og:url" content="https://aegisjail.dev/" />
+  <meta property="og:title" content="AEGIS — Kernel Isolation for AI Agents and MCP Servers" />
+  <meta property="og:description" content="Single ~650 KB zero-dependency Rust binary enforcing Linux Landlock + Seccomp-BPF, macOS XNU Seatbelt, L7 domain + TLS SNI egress, MCP firewall, and Enterprise Control Plane." />
+  <meta property="og:image" content="https://aegisjail.dev/og-card.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="AEGIS — Kernel Isolation for AI Agents and MCP Servers" />
+  <meta name="twitter:description" content="Single ~650 KB zero-dependency Rust binary. Linux Landlock + Seccomp-BPF, macOS XNU Seatbelt, L7 TLS SNI proxy, MCP firewall, and Control Plane." />
+  <meta name="twitter:image" content="https://aegisjail.dev/og-card.png" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0a'/%3E%3Cpath d='M8 8h7v3h-4v10h4v3H8V8zm9 0h7v16h-7v-3h4V11h-4V8z' fill='%23fafaf9'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -377,7 +389,7 @@
         <a href="#control-plane">Control Plane</a>
         <a href="#pilot">Enterprise</a>
         <a class="keep" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">GitHub</a>
-        <span class="ver mono">v3.0.0</span>
+        <span class="ver mono">v3.0.1</span>
       </nav>
     </div>
   </header>
@@ -565,6 +577,13 @@
           </p>
         </div>
         <div>
+          <div class="figure-head mono">
+            <span>FIG 02 — LIVE ENTERPRISE CONTROL PLANE (`aegis-run server`)</span>
+            <span>Zero external dependencies</span>
+          </div>
+          <div style="border:1px solid var(--line-strong);border-radius:3px;background:var(--surface);overflow:hidden;margin-bottom:20px;">
+            <img src="./control-plane.png" alt="AEGIS Enterprise Control Plane live web dashboard" style="width:100%;display:block;" />
+          </div>
 <pre><code><span class="c"># 1. Start the self-hosted Control Plane + live SOC Dashboard</span>
 aegis-run server \
   --bind 127.0.0.1:8787 \
@@ -607,7 +626,7 @@ aegis-run \
               <li>Linux x86_64, ARM64 &amp; macOS</li>
               <li>SHA-256 tamper-evident ledger</li>
             </ul>
-            <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail/releases/tag/v3.0.0" target="_blank" rel="noopener">Download v3.0.0</a>
+            <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail/releases/tag/v3.0.1" target="_blank" rel="noopener">Download v3.0.1</a>
           </div>
           <div class="col-box">
             <div class="sec-kicker mono">Design Partners · 30-Day Pilot</div>
@@ -618,7 +637,7 @@ aegis-run \
               <li>MDM rollout &amp; signed policy bundles</li>
               <li>SIEM / Slack / Okta roadmap input</li>
             </ul>
-            <a class="btn btn-solid" href="https://github.com/Inova117/aegis-jail/issues/new?title=Enterprise+Design+Partner+Pilot&amp;body=Team+size%3A+%0APlatforms+%28macOS%2FLinux%29%3A+%0AMCP+clients+%28Cursor%2FClaude%2FVS+Code%29%3A+%0AContact+email%3A+" target="_blank" rel="noopener">Request 15-Min Audit</a>
+            <a class="btn btn-solid" href="mailto:security@aegisjail.dev?subject=AEGIS%20Design%20Partner%20Pilot&amp;body=Team%20size%3A%20%0APlatforms%20(macOS%2FLinux)%3A%20%0AMCP%20clients%20(Cursor%2FClaude%2FVS%20Code)%3A%20">Request 15-Min Audit</a>
           </div>
         </div>
       </div>
@@ -628,6 +647,7 @@ aegis-run \
   <footer class="wrap mono">
     <div>AEGIS · Apache-2.0 · Zero-Dependency Rust</div>
     <div class="foot-links">
+      <a href="mailto:security@aegisjail.dev">security@aegisjail.dev</a>
       <a href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">GitHub</a>
       <a href="https://github.com/Inova117/aegis-jail/releases" target="_blank" rel="noopener">Releases</a>
       <a href="https://github.com/Inova117/aegis-jail/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>

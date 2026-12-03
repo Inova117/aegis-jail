@@ -171,7 +171,9 @@ Run a self-hosted, zero-dependency Control Plane to push **HMAC-SHA256 signed or
   --org-key "org-secret-key"
 ```
 
-Open `http://127.0.0.1:8787/` for the live fleet dashboard, signed policy editor, and 1-click SOC2 SHA-256 ledger export.
+Open `http://127.0.0.1:8787/` for the live fleet dashboard, signed policy editor, and 1-click SOC2 SHA-256 ledger export:
+
+![AEGIS Enterprise Control Plane](./docs/control-plane.png)
 
 ### 6. Offline Cryptographic Audit Log Verification
 

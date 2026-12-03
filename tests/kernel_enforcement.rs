@@ -1122,7 +1122,7 @@ fn test_enterprise_control_plane_signed_policy_and_live_fleet_telemetry() {
     // 2. Verify live SOC Web Dashboard HTML is served at GET /
     let dash = http_get("/");
     assert!(
-        dash.contains("200 OK") && dash.contains("AEGIS-JAIL // Enterprise"),
+        dash.contains("200 OK") && dash.contains("AEGIS — Enterprise Control Plane"),
         "expected SOC dashboard HTML, got {}",
         &dash[..dash.len().min(300)]
     );
