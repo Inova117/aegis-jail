@@ -395,7 +395,7 @@
           <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">Read Source Code</a>
         </div>
         <div class="install">
-          <code id="installCmd"><span class="prompt">$</span>curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh</code>
+          <code id="installCmd"><span class="prompt">$</span>curl -fsSL https://aegisjail.dev/get.sh | sh</code>
           <button class="copy-btn mono" type="button" onclick="copyCmd()">Copy</button>
         </div>
       </div>
@@ -637,7 +637,7 @@ aegis-run \
 
   <script>
     function copyCmd() {
-      const cmd = "curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh";
+      const cmd = "curl -fsSL https://aegisjail.dev/get.sh | sh";
       navigator.clipboard.writeText(cmd).then(() => {
         const b = document.querySelector(".copy-btn");
         b.textContent = "Copied";

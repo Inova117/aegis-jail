@@ -85,7 +85,7 @@ When you connect an MCP server (`npx @...`, `uvx ...`, `python3 server.py`) or a
 
 ```bash
 # Downloads official release binary & verifies SHA-256 automatically (no sudo / no Rust needed)
-curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh
+curl -fsSL https://aegisjail.dev/get.sh | sh
 ```
 
 Or build from source & run the 60-second live kernel demo:
