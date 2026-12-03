@@ -81,13 +81,20 @@ When you connect an MCP server (`npx @...`, `uvx ...`, `python3 server.py`) or a
 
 ## Quick Start
 
-### 1. Build, Install & Run the 60-Second Live Security Demo
+### 1. 1-Line Install (Linux x86_64, Linux ARM64, macOS)
+
+```bash
+# Downloads official release binary & verifies SHA-256 automatically (no sudo / no Rust needed)
+curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh
+```
+
+Or build from source & run the 60-second live kernel demo:
 
 ```bash
 # Build & run all 6 live kernel enforcement demos in one command
 bash examples/demo.sh
 
-# Or install `aegis-run` locally into ~/.local/bin (no sudo required)
+# Or install locally from source into ~/.local/bin (no sudo required)
 bash install.sh
 ```
 
