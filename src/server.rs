@@ -578,77 +578,85 @@ fn render_dashboard_html() -> String {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>AEGIS-JAIL Enterprise Control Plane</title>
+<title>AEGIS — Enterprise Control Plane</title>
 <style>
-  :root { --bg:#0b1020; --panel:#12192d; --border:#253252; --fg:#e5ecf8; --muted:#8fa3c7; --cyan:#5edbff; --green:#56e39f; --red:#ff6b7a; --amber:#ffd166; }
+  :root { --paper:#fafaf9; --surface:#ffffff; --ink:#0a0a0a; --ink2:#3f3f46; --muted:#71717a; --line:#e4e4e7; --deny:#b91c1c; --allow:#15803d; --warn:#b45309; }
   * { box-sizing:border-box; }
-  body { margin:0; font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:var(--bg); color:var(--fg); padding:24px; }
-  .wrap { max-width:1280px; margin:0 auto; }
-  header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--border); padding-bottom:16px; margin-bottom:24px; }
-  h1 { margin:0; font-size:20px; color:var(--cyan); }
-  .pill { font-size:12px; padding:4px 10px; border-radius:999px; background:#182440; border:1px solid var(--border); color:var(--green); }
-  .grid { display:grid; grid-template-columns:repeat(4,1fr); gap:16px; margin-bottom:24px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:16px; }
-  .card .label { font-size:12px; color:var(--muted); margin-bottom:6px; }
-  .card .val { font-size:28px; font-weight:700; }
-  .cols { display:grid; grid-template-columns:1.2fr 1fr; gap:16px; margin-bottom:24px; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif; background:var(--paper); color:var(--ink); padding:28px; font-size:14px; }
+  .mono, code, input, button, table { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  .wrap { max-width:1240px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid var(--line); padding-bottom:16px; margin-bottom:24px; gap:16px; flex-wrap:wrap; }
+  .brand { display:flex; align-items:center; gap:10px; font-weight:700; font-size:14px; letter-spacing:0.14em; text-transform:uppercase; }
+  .status { font-size:11px; padding:4px 9px; border:1px solid var(--line); background:var(--surface); color:var(--allow); letter-spacing:0.06em; }
+  .grid { display:grid; grid-template-columns:repeat(4,1fr); border:1px solid var(--line); background:var(--surface); margin-bottom:24px; }
+  .kpi { padding:18px 20px; border-right:1px solid var(--line); }
+  .kpi:last-child { border-right:0; }
+  .label { font-size:11px; text-transform:uppercase; letter-spacing:0.08em; color:var(--muted); margin-bottom:6px; }
+  .val { font-size:26px; font-weight:600; letter-spacing:-0.02em; }
+  .cols { display:grid; grid-template-columns:1.2fr 1fr; gap:20px; margin-bottom:24px; }
+  .card { background:var(--surface); border:1px solid var(--line); padding:20px; }
   table { width:100%; border-collapse:collapse; font-size:12px; }
-  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid #1d2844; vertical-align:top; }
-  th { color:var(--muted); font-weight:600; }
-  .b-block { color:var(--red); font-weight:700; }
-  .b-risk { color:var(--amber); font-weight:700; }
-  .b-allow { color:var(--green); font-weight:700; }
-  input, button { font-family:inherit; font-size:13px; border-radius:6px; border:1px solid var(--border); padding:8px 10px; background:#0d1426; color:var(--fg); }
-  button { background:#1d3557; color:var(--cyan); cursor:pointer; font-weight:700; }
-  button:hover { background:#274775; }
-  .row { display:flex; gap:10px; margin-top:10px; align-items:center; }
-  .row input[type=text] { flex:1; }
-  .hash { font-size:11px; color:var(--muted); word-break:break-all; margin-top:8px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:0.06em; font-weight:600; }
+  tr:last-child td { border-bottom:0; }
+  .b-block { color:var(--deny); font-weight:700; }
+  .b-risk { color:var(--warn); font-weight:700; }
+  .b-allow { color:var(--allow); font-weight:700; }
+  input[type=text] { font-size:12px; border:1px solid var(--line); border-radius:2px; padding:8px 10px; background:var(--paper); color:var(--ink); width:100%; }
+  button { font-size:12px; font-weight:600; border-radius:2px; border:1px solid var(--ink); padding:8px 14px; background:var(--ink); color:var(--paper); cursor:pointer; }
+  button:hover { background:#27272a; }
+  button.sec { background:var(--surface); color:var(--ink); border-color:#d4d4d8; }
+  button.sec:hover { border-color:var(--ink); }
+  .row { display:flex; gap:10px; margin-top:10px; align-items:center; flex-wrap:wrap; }
+  .hash { font-size:11px; color:var(--muted); word-break:break-all; margin-top:12px; padding-top:10px; border-top:1px solid var(--line); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
     <div>
-      <h1>AEGIS-JAIL // Enterprise AI Agent &amp; MCP Control Plane</h1>
-      <div style="font-size:12px;color:var(--muted);margin-top:4px;" id="orgMeta">Connecting...</div>
+      <div class="brand">
+        <svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" fill="#0a0a0a"/><path d="M8 8h7v3h-4v10h4v3H8V8zm9 0h7v16h-7v-3h4V11h-4V8z" fill="#fafaf9"/></svg>
+        AEGIS-JAIL // Enterprise Control Plane
+      </div>
+      <div class="mono" style="font-size:12px;color:var(--muted);margin-top:6px;" id="orgMeta">Connecting...</div>
     </div>
     <div style="display:flex;gap:10px;align-items:center;">
-      <span class="pill" id="liveBadge">LIVE TELEMETRY</span>
-      <a href="/api/v1/audit/export"><button type="button">Export SOC2 SHA-256 Ledger</button></a>
+      <span class="status mono" id="liveBadge">LIVE TELEMETRY</span>
+      <a href="/api/v1/audit/export"><button class="sec" type="button">Export SHA-256 Ledger</button></a>
     </div>
   </header>
 
-  <div class="grid">
-    <div class="card"><div class="label">ENROLLED ENDPOINTS</div><div class="val" id="kEndpoints">0</div></div>
-    <div class="card"><div class="label">KERNEL / MCP BLOCKS</div><div class="val" style="color:var(--red)" id="kBlocks">0</div></div>
-    <div class="card"><div class="label">SHADOW-MCP RISKS</div><div class="val" style="color:var(--amber)" id="kShadow">0</div></div>
-    <div class="card"><div class="label">SIGNED POLICY VERSION</div><div class="val" style="color:var(--cyan)" id="kVersion">v1</div></div>
+  <div class="grid mono">
+    <div class="kpi"><div class="label">Enrolled Endpoints</div><div class="val" id="kEndpoints">0</div></div>
+    <div class="kpi"><div class="label">Kernel / MCP Blocks</div><div class="val" style="color:var(--deny)" id="kBlocks">0</div></div>
+    <div class="kpi"><div class="label">Shadow-MCP Risks</div><div class="val" style="color:var(--warn)" id="kShadow">0</div></div>
+    <div class="kpi"><div class="label">Signed Policy</div><div class="val" id="kVersion">v1</div></div>
   </div>
 
   <div class="cols">
     <div class="card">
-      <div class="label">FLEET ENDPOINTS &amp; SHADOW-MCP POSTURE</div>
+      <div class="label mono">Fleet Endpoints &amp; Shadow-MCP Posture</div>
       <table>
         <thead><tr><th>Endpoint</th><th>Platform</th><th>Events</th><th>Blocks</th><th>Shadow-MCP</th></tr></thead>
         <tbody id="epRows"><tr><td colspan="5" style="color:var(--muted)">No endpoints enrolled yet.</td></tr></tbody>
       </table>
     </div>
     <div class="card">
-      <div class="label">HMAC-SHA256 SIGNED ORG POLICY (LIVE PUSH)</div>
+      <div class="label mono">HMAC-SHA256 Signed Org Policy</div>
       <div class="row"><input type="text" id="pDomains" placeholder="Allowed domains (comma-separated, e.g. api.github.com,*.anthropic.com)" /></div>
       <div class="row"><input type="text" id="pTools" placeholder="Denied MCP tools (comma-separated, e.g. exec_shell,bash)" /></div>
-      <div class="row">
-        <label style="font-size:12px;"><input type="checkbox" id="pDenyNet" /> Force Airgap (--deny-net)</label>
-        <label style="font-size:12px;"><input type="checkbox" id="pMcpFw" /> Force MCP Firewall</label>
-        <button type="button" onclick="savePolicy()">Sign &amp; Push Policy</button>
+      <div class="row mono" style="font-size:12px;">
+        <label><input type="checkbox" id="pDenyNet" /> Force Airgap</label>
+        <label><input type="checkbox" id="pMcpFw" /> Force MCP Firewall</label>
+        <button type="button" onclick="savePolicy()">Sign &amp; Push</button>
       </div>
-      <div class="hash" id="ledgerHead">Ledger Head SHA-256: —</div>
+      <div class="hash mono" id="ledgerHead">Fleet SHA-256 Ledger Head: —</div>
     </div>
   </div>
 
   <div class="card">
-    <div class="label">REAL-TIME KERNEL, L7 SNI &amp; MCP ENFORCEMENT STREAM</div>
+    <div class="label mono">Real-Time Kernel, L7 SNI &amp; MCP Enforcement Stream</div>
     <table>
       <thead><tr><th>Endpoint</th><th>Event</th><th>Verdict</th><th>Subject</th><th>Detail</th></tr></thead>
       <tbody id="evRows"><tr><td colspan="5" style="color:var(--muted)">Waiting for telemetry events...</td></tr></tbody>
@@ -662,7 +670,7 @@ async function refresh(){
   try {
     const r = await fetch('/api/v1/overview');
     const d = await r.json();
-    document.getElementById('orgMeta').textContent = `Org: ${d.org_name} • Total Ledger Events: ${d.total_events}`;
+    document.getElementById('orgMeta').textContent = `Org: ${d.org_name} · Total Ledger Events: ${d.total_events}`;
     document.getElementById('kEndpoints').textContent = d.endpoints_count;
     document.getElementById('kBlocks').textContent = d.total_blocks;
     document.getElementById('kShadow').textContent = d.shadow_mcp_findings;

@@ -3,277 +3,569 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>AEGIS-JAIL — Kernel Sandbox &amp; Control Plane for AI Agents and MCP Servers</title>
-  <meta name="description" content="Zero-dependency pure-Rust kernel sandbox (Linux Landlock + Seccomp-BPF &amp; macOS XNU Seatbelt), unbypassable L7 Domain/TLS SNI egress firewall, MCP JSON-RPC 2.0 proxy, and Enterprise Control Plane." />
+  <title>AEGIS — Kernel Sandbox &amp; Control Plane for AI Agents</title>
+  <meta name="description" content="Zero-dependency pure-Rust kernel sandbox (Linux Landlock + Seccomp-BPF and macOS XNU Seatbelt), L7 domain + TLS SNI egress proxy, MCP firewall, and Enterprise Control Plane." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230a0a0a'/%3E%3Cpath d='M8 8h7v3h-4v10h4v3H8V8zm9 0h7v16h-7v-3h4V11h-4V8z' fill='%23fafaf9'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --bg: #080c17;
-      --bg2: #0f1629;
-      --card: #121b31;
-      --border: #233256;
-      --text: #e6eefc;
-      --muted: #93a7cc;
-      --cyan: #5edbff;
-      --green: #56e39f;
-      --red: #ff6b7a;
-      --amber: #ffd166;
+      --paper: #fafaf9;
+      --surface: #ffffff;
+      --ink: #0a0a0a;
+      --ink-2: #3f3f46;
+      --muted: #71717a;
+      --line: #e4e4e7;
+      --line-strong: #d4d4d8;
+      --code-bg: #111113;
+      --code-fg: #e4e4e7;
+      --code-muted: #a1a1aa;
+      --deny: #b91c1c;
+      --allow: #15803d;
     }
+
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body {
       margin: 0;
-      background: radial-gradient(1200px 600px at 50% -120px, #162344 0%, var(--bg) 60%);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif;
+      font-size: 15px;
       line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
     }
-    code, pre, .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    }
-    a { color: var(--cyan); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-    .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
 
-    /* Nav */
-    nav {
-      display: flex; align-items: center; justify-content: space-between;
-      padding: 20px 0; border-bottom: 1px solid rgba(35, 50, 86, 0.7);
+    code, pre, .mono {
+      font-family: "IBM Plex Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 800; font-size: 18px; letter-spacing: 0.4px; color: var(--text); }
-    .brand span { color: var(--cyan); }
-    .nav-links { display: flex; gap: 22px; align-items: center; font-size: 14px; }
-    .nav-links a { color: var(--muted); }
-    .nav-links a:hover { color: var(--text); text-decoration: none; }
+
+    a { color: inherit; text-decoration: none; }
+    a.ul { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+    a.ul:hover { text-decoration-color: var(--ink); }
+
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 0 28px; }
+
+    /* Header */
+    header {
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .nav {
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 14px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 28px;
+      font-size: 13px;
+      color: var(--ink-2);
+    }
+    .nav-links a:hover { color: var(--ink); }
+    .ver {
+      font-size: 12px;
+      color: var(--muted);
+      padding: 2px 7px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+    }
+
+    /* Buttons */
     .btn {
-      display: inline-block; padding: 10px 18px; border-radius: 8px; font-weight: 600; font-size: 14px;
-      border: 1px solid var(--border); transition: 0.15s ease; cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 18px;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 3px;
+      border: 1px solid var(--ink);
+      transition: background 0.12s ease, color 0.12s ease;
+      cursor: pointer;
     }
-    .btn-primary { background: var(--cyan); color: #06101f; border-color: var(--cyan); }
-    .btn-primary:hover { background: #8be6ff; text-decoration: none; }
-    .btn-ghost { background: rgba(18, 27, 49, 0.8); color: var(--text); }
-    .btn-ghost:hover { border-color: var(--cyan); text-decoration: none; }
+    .btn-solid { background: var(--ink); color: var(--paper); }
+    .btn-solid:hover { background: #27272a; border-color: #27272a; }
+    .btn-outline { background: transparent; color: var(--ink); border-color: var(--line-strong); }
+    .btn-outline:hover { border-color: var(--ink); }
 
     /* Hero */
-    .hero { text-align: center; padding: 72px 0 48px; }
-    .badge-row { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; margin-bottom: 22px; }
-    .pill {
-      font-size: 12px; padding: 5px 12px; border-radius: 999px;
-      background: rgba(94, 219, 255, 0.08); border: 1px solid rgba(94, 219, 255, 0.25); color: var(--cyan);
+    .hero {
+      padding: 72px 0 56px;
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 48px;
+      align-items: end;
     }
-    .pill.green { background: rgba(86, 227, 159, 0.08); border-color: rgba(86, 227, 159, 0.25); color: var(--green); }
-    h1 { font-size: clamp(32px, 5vw, 54px); line-height: 1.12; margin: 0 auto 18px; max-width: 880px; letter-spacing: -0.02em; }
-    .sub { font-size: 18px; color: var(--muted); max-width: 720px; margin: 0 auto 30px; }
-    .cta-row { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; margin-bottom: 32px; }
+    .eyebrow {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .eyebrow::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      background: var(--allow);
+      display: inline-block;
+    }
+    h1 {
+      margin: 0 0 20px;
+      font-size: clamp(34px, 4.4vw, 52px);
+      font-weight: 600;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+    }
+    .lead {
+      margin: 0 0 28px;
+      font-size: 16px;
+      color: var(--ink-2);
+      max-width: 560px;
+    }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 24px; }
 
-    /* Install Box */
-    .install-box {
-      max-width: 760px; margin: 0 auto 44px;
-      background: #0a1020; border: 1px solid var(--border); border-radius: 10px;
-      padding: 14px 16px; display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      text-align: left;
+    .install {
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: 3px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      max-width: 600px;
     }
-    .install-box code { color: var(--green); font-size: 14px; overflow-x: auto; white-space: nowrap; }
+    .install code {
+      font-size: 12.5px;
+      overflow-x: auto;
+      white-space: nowrap;
+      color: #f4f4f5;
+    }
+    .install code .prompt { color: var(--code-muted); user-select: none; margin-right: 8px; }
     .copy-btn {
-      background: #1a294a; color: var(--text); border: 1px solid var(--border);
-      padding: 6px 12px; border-radius: 6px; font-size: 12px; cursor: pointer; flex-shrink: 0;
+      background: transparent;
+      color: var(--code-muted);
+      border: 1px solid #27272a;
+      border-radius: 2px;
+      padding: 4px 9px;
+      font-size: 11px;
+      cursor: pointer;
+      flex-shrink: 0;
     }
-    .copy-btn:hover { border-color: var(--cyan); color: var(--cyan); }
+    .copy-btn:hover { color: #ffffff; border-color: #52525b; }
 
-    /* Stats */
-    .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 56px; }
-    .stat { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 18px; text-align: center; }
-    .stat .num { font-size: 26px; font-weight: 800; color: var(--cyan); }
-    .stat .lbl { font-size: 12px; color: var(--muted); margin-top: 4px; }
-
-    /* Demo frame */
-    .demo-frame {
-      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
-      padding: 12px; margin-bottom: 72px; box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    /* Right hero spec card */
+    .spec-panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 3px;
     }
-    .demo-frame img { width: 100%; border-radius: 8px; display: block; }
+    .spec-head {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+    .spec-row {
+      padding: 11px 16px;
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      font-size: 12.5px;
+    }
+    .spec-row:last-child { border-bottom: 0; }
+    .spec-k { color: var(--ink-2); }
+    .spec-v { font-weight: 600; text-align: right; }
+    .spec-v.deny { color: var(--deny); }
+    .spec-v.allow { color: var(--allow); }
+
+    /* Metric strip */
+    .metrics {
+      border-top: 1px solid var(--line);
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+    }
+    .metric {
+      padding: 24px 20px 24px 0;
+      border-right: 1px solid var(--line);
+    }
+    .metric:not(:first-child) { padding-left: 24px; }
+    .metric:last-child { border-right: 0; padding-right: 0; }
+    .metric .m-val {
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    .metric .m-lbl {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    /* Demo figure */
+    .demo-sec { padding: 56px 0; border-bottom: 1px solid var(--line); }
+    .figure-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .demo-box {
+      border: 1px solid var(--line-strong);
+      border-radius: 3px;
+      background: #0b0e14;
+      overflow: hidden;
+    }
+    .demo-box img { width: 100%; display: block; }
 
     /* Sections */
-    section { padding: 48px 0; border-top: 1px solid rgba(35, 50, 86, 0.55); }
-    h2 { font-size: 30px; margin: 0 0 12px; letter-spacing: -0.01em; }
-    .sec-sub { color: var(--muted); margin: 0 0 28px; max-width: 720px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; }
-    .grid-2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 22px; }
-    .card h3 { margin: 0 0 8px; font-size: 17px; }
-    .card p { margin: 0; font-size: 14px; color: var(--muted); }
-    .tag { display: inline-block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 10px; }
-    .tag.red { color: var(--red); }
-    .tag.cyan { color: var(--cyan); }
-    .tag.green { color: var(--green); }
+    section { padding: 64px 0; border-bottom: 1px solid var(--line); }
+    .sec-grid {
+      display: grid;
+      grid-template-columns: 280px 1fr;
+      gap: 48px;
+      align-items: start;
+    }
+    .sec-kicker {
+      font-size: 11px;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 10px;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 24px;
+      font-weight: 600;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+    }
+    .sec-note { font-size: 14px; color: var(--muted); margin: 0; }
 
-    /* Comparison table */
-    table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; font-size: 14px; }
-    th, td { padding: 14px 16px; border-bottom: 1px solid rgba(35, 50, 86, 0.7); text-align: left; }
-    th { background: #0d1528; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
-    .ok { color: var(--green); font-weight: 700; }
-    .no { color: var(--red); font-weight: 700; }
-    .warn { color: var(--amber); font-weight: 700; }
+    /* 4-layer architecture list */
+    .arch-list { border-top: 1px solid var(--line); }
+    .arch-item {
+      display: grid;
+      grid-template-columns: 64px 200px 1fr;
+      gap: 20px;
+      padding: 20px 0;
+      border-bottom: 1px solid var(--line);
+      align-items: baseline;
+    }
+    .arch-num { font-size: 12px; color: var(--muted); }
+    .arch-title { font-weight: 600; font-size: 14px; }
+    .arch-desc { font-size: 14px; color: var(--ink-2); margin: 0; }
+
+    /* Table */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13.5px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+    }
+    th, td {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+    }
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--muted);
+      background: var(--paper);
+      font-weight: 600;
+    }
+    tr:last-child td { border-bottom: 0; }
+    td.strong { font-weight: 600; }
 
     /* Code block */
     pre {
-      background: #0a1020; border: 1px solid var(--border); border-radius: 10px;
-      padding: 18px; overflow-x: auto; font-size: 13px; color: #cfe2ff; margin: 16px 0 0;
+      margin: 0;
+      background: var(--code-bg);
+      color: var(--code-fg);
+      border-radius: 3px;
+      padding: 20px 22px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.65;
     }
+    pre .c { color: #71717a; }
+
+    /* Two-column pilot */
+    .split-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .col-box { padding: 28px; }
+    .col-box:first-child { border-right: 1px solid var(--line); }
+    .col-box h3 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
+    .col-box p { margin: 0 0 20px; font-size: 14px; color: var(--ink-2); }
+    .col-list { list-style: none; padding: 0; margin: 0 0 24px; font-size: 13.5px; color: var(--ink-2); }
+    .col-list li { padding: 6px 0; border-top: 1px solid var(--line); }
+    .col-list li:last-child { border-bottom: 1px solid var(--line); }
 
     /* Footer */
-    footer { padding: 40px 0 60px; border-top: 1px solid rgba(35, 50, 86, 0.55); color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 16px; }
+    footer {
+      padding: 36px 0 56px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .foot-links { display: flex; gap: 22px; }
+    .foot-links a:hover { color: var(--ink); }
 
-    @media (max-width: 820px) {
-      .stats, .grid-3, .grid-2 { grid-template-columns: 1fr; }
-      .nav-links { display: none; }
+    @media (max-width: 900px) {
+      .hero, .sec-grid, .split-2 { grid-template-columns: 1fr; gap: 28px; }
+      .metrics { grid-template-columns: repeat(2, 1fr); }
+      .metric { border-right: 0; border-bottom: 1px solid var(--line); padding: 18px 0 !important; }
+      .arch-item { grid-template-columns: 44px 1fr; }
+      .arch-desc { grid-column: 2; }
+      .col-box:first-child { border-right: 0; border-bottom: 1px solid var(--line); }
+      .nav-links a:not(.keep) { display: none; }
     }
   </style>
 </head>
 <body>
-  <div class="container">
-    <nav>
-      <div class="brand">AEGIS<span>-JAIL</span></div>
-      <div class="nav-links">
-        <a href="#threats">Threat Model</a>
-        <a href="#architecture">Kernel Stack</a>
-        <a href="#compare">vs Docker</a>
-        <a href="#enterprise">Control Plane</a>
-        <a href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">GitHub</a>
-        <a class="btn btn-primary" href="#pilot">Book Pilot Audit</a>
-      </div>
-    </nav>
+  <header>
+    <div class="wrap nav">
+      <a class="brand" href="#">
+        <svg width="20" height="20" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" fill="#0a0a0a"/>
+          <path d="M8 8h7v3h-4v10h4v3H8V8zm9 0h7v16h-7v-3h4V11h-4V8z" fill="#fafaf9"/>
+        </svg>
+        AEGIS
+      </a>
+      <nav class="nav-links">
+        <a href="#architecture">Architecture</a>
+        <a href="#verification">Verification</a>
+        <a href="#control-plane">Control Plane</a>
+        <a href="#pilot">Enterprise</a>
+        <a class="keep" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">GitHub</a>
+        <span class="ver mono">v3.0.0</span>
+      </nav>
+    </div>
+  </header>
 
+  <main class="wrap">
     <div class="hero">
-      <div class="badge-row">
-        <span class="pill green">Linux x86_64 · Linux ARM64 · macOS XNU</span>
-        <span class="pill">Zero External Crates (Pure Rust)</span>
-        <span class="pill">Apache-2.0 Open Core</span>
-      </div>
-      <h1>Kernel-Enforced Sandbox &amp; Control Plane for AI Agents and MCP Servers</h1>
-      <p class="sub">
-        Stop untrusted MCP servers (<code>npx</code>, <code>uvx</code>, <code>python3</code>) and coding agents from reading
-        <code>~/.ssh</code>, stealing <code>~/.aws/credentials</code>, hitting AWS IMDS, or exfiltrating secrets over port 443 —
-        with <strong>zero Docker, zero VMs, zero root</strong>, and <strong>1.6 ms</strong> startup overhead.
-      </p>
-      <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/Inova117/aegis-jail/releases/tag/v3.0.0" target="_blank" rel="noopener">Download v3.0.0 Binary</a>
-        <a class="btn btn-ghost" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">Inspect Source on GitHub</a>
-        <a class="btn btn-ghost" href="#pilot">Enterprise Design Partner Pilot</a>
-      </div>
-
-      <div class="install-box">
-        <code id="installCmd">curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh</code>
-        <button class="copy-btn" onclick="copyInstall()">Copy</button>
+      <div>
+        <div class="eyebrow mono">Linux x86_64 · Linux ARM64 · macOS XNU</div>
+        <h1>Kernel isolation for AI agents and MCP servers.</h1>
+        <p class="lead">
+          AEGIS enforces filesystem allowlists, L7 domain + TLS SNI egress, and JSON-RPC 2.0 inspection directly inside the Linux and macOS kernels. Single ~650 KB zero-dependency Rust binary. No Docker, no VM, no root.
+        </p>
+        <div class="actions">
+          <a class="btn btn-solid" href="#pilot">Request Design Partner Pilot</a>
+          <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">Read Source Code</a>
+        </div>
+        <div class="install">
+          <code id="installCmd"><span class="prompt">$</span>curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh</code>
+          <button class="copy-btn mono" type="button" onclick="copyCmd()">Copy</button>
+        </div>
       </div>
 
-      <div class="stats">
-        <div class="stat"><div class="num">~650 KB</div><div class="lbl">Single native binary (0 crates)</div></div>
-        <div class="stat"><div class="num">1.69 ms</div><div class="lbl">Measured Linux kernel overhead</div></div>
-        <div class="stat"><div class="num">3 OSes</div><div class="lbl">Live kernel CI (Linux x64/ARM64 + macOS)</div></div>
-        <div class="stat"><div class="num">0 Root</div><div class="lbl">Unprivileged Landlock / XNU Seatbelt</div></div>
-      </div>
-
-      <div class="demo-frame">
-        <img src="https://raw.githubusercontent.com/Inova117/aegis-jail/main/assets/aegis-jail-demo.gif" alt="AEGIS-JAIL live Linux kernel enforcement demo showing Landlock EACCES, Seccomp EPERM, L7 Domain+TLS SNI proxy, AWS IMDS SSRF block, wrap-mcp, and SHA-256 tamper detection" />
+      <div class="spec-panel mono">
+        <div class="spec-head">
+          <span>Runtime Boundary Check</span>
+          <span>Live Kernel</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">open("~/.aws/credentials")</span>
+          <span class="spec-v deny">EACCES (13) / EPERM (1)</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">syscall(ptrace / bpf / io_uring)</span>
+          <span class="spec-v deny">EPERM (1)</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">connect("1.1.1.1", 443) bypass</span>
+          <span class="spec-v deny">EACCES (13) / EPERM (1)</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">socket(AF_INET, SOCK_DGRAM)</span>
+          <span class="spec-v deny">EPERM (1)</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">CONNECT 169.254.169.254:80</span>
+          <span class="spec-v deny">403 SSRF_BLOCKED</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">TLS ClientHello SNI spoof</span>
+          <span class="spec-v deny">DROPPED PRE-UPSTREAM</span>
+        </div>
+        <div class="spec-row">
+          <span class="spec-k">HTTPS api.github.com (allowed)</span>
+          <span class="spec-v allow">200 OK</span>
+        </div>
       </div>
     </div>
 
-    <section id="threats">
-      <h2>Why Prompt Guardrails Fail on AI Agents</h2>
-      <p class="sec-sub">
-        When an engineer connects a third-party MCP server to Cursor, Claude Desktop, or VS Code, that process runs with full host privileges.
-        Regex filters in Python cannot stop a compromised subprocess from calling <code>open("~/.aws/credentials")</code>.
-      </p>
-      <div class="grid-3">
-        <div class="card">
-          <div class="tag red">Filesystem Exfiltration</div>
-          <h3>Host Secrets Blocked in the Kernel</h3>
-          <p>Landlock LSM (Linux) and XNU Seatbelt <code>Sandbox.kext</code> (macOS) enforce deny-by-default path allowlists. Reading <code>~/.ssh</code>, <code>~/.aws</code>, or <code>~/.kube</code> returns real kernel <code>EACCES (13)</code> / <code>EPERM (1)</code>.</p>
-        </div>
-        <div class="card">
-          <div class="tag red">Port 443 &amp; Cloud IMDS Bypass</div>
-          <h3>Unbypassable L7 Domain + TLS SNI Lock</h3>
-          <p><code>--allow-domain api.github.com</code> locks the child's TCP strictly to the parent proxy port, blocks raw UDP/DNS in Seccomp-BPF / XNU, parses real TLS 1.2/1.3 ClientHello SNI to stop spoofing, and blocks <code>169.254.169.254</code> SSRF.</p>
-        </div>
-        <div class="card">
-          <div class="tag red">MCP Protocol Attacks</div>
-          <h3>Streaming JSON-RPC 2.0 Firewall</h3>
-          <p>Detects invisible Unicode Tag (<code>U+E0000..7F</code>) steganography, pins <code>tools/list</code> SHA-256 against mid-session rug-pulls, enforces <code>--deny-tool</code>, and blocks Base64/Hex/tainted secret leaks.</p>
-        </div>
+    <div class="metrics mono">
+      <div class="metric">
+        <div class="m-val">~650 KB</div>
+        <div class="m-lbl">Single binary · 0 Cargo crates</div>
       </div>
-    </section>
+      <div class="metric">
+        <div class="m-val">1.69 ms</div>
+        <div class="m-lbl">Linux kernel launch overhead</div>
+      </div>
+      <div class="metric">
+        <div class="m-val">3 OSes</div>
+        <div class="m-lbl">Live kernel CI · zero mocks</div>
+      </div>
+      <div class="metric">
+        <div class="m-val">Apache-2.0</div>
+        <div class="m-lbl">Auditable open-core runtime</div>
+      </div>
+    </div>
+
+    <div class="demo-sec">
+      <div class="figure-head mono">
+        <span>FIG 01 — UNEDITED EXECUTION OF `bash examples/demo.sh` ON LINUX 7.0.11</span>
+        <a class="ul" href="https://github.com/Inova117/aegis-jail/blob/main/examples/demo.sh" target="_blank" rel="noopener">View script</a>
+      </div>
+      <div class="demo-box">
+        <img src="https://raw.githubusercontent.com/Inova117/aegis-jail/main/assets/aegis-jail-demo.gif" alt="AEGIS live Linux kernel enforcement capture" />
+      </div>
+    </div>
 
     <section id="architecture">
-      <h2>7 Deterministic Layers — Verified Against Real Kernels in CI</h2>
-      <p class="sec-sub">Every release binary passes live OS kernel enforcement tests on Ubuntu 24.04 (<code>x86_64</code>), Ubuntu 24.04 ARM64 (<code>aarch64</code>), and macOS (<code>Sandbox.kext</code>) — zero mocks.</p>
-      <div class="grid-2">
-        <div class="card">
-          <div class="tag cyan">Linux x86_64 &amp; ARM64</div>
-          <h3>Landlock ABI v1–v8 + Hand-Assembled cBPF</h3>
-          <p>Direct syscalls <code>444/445/446</code> inside <code>pre_exec</code> before <code>execve()</code>, paired with raw cBPF bytecode verifying native 64-bit <code>AUDIT_ARCH</code>, blocking 30 dangerous syscalls (<code>ptrace</code>, <code>bpf</code>, <code>io_uring_*</code>, <code>unshare</code>, <code>mount</code>) and blocking UDP/RAW tunneling with <code>EPERM</code>.</p>
+      <div class="sec-grid">
+        <div>
+          <div class="sec-kicker mono">01 / Architecture</div>
+          <h2>Enforced by the OS kernel, not prompt instructions.</h2>
+          <p class="sec-note">
+            Every untrusted MCP server (<code>npx</code>, <code>uvx</code>, <code>node</code>, <code>python3</code>) runs inside an irreversible kernel boundary applied before <code>execve()</code>.
+          </p>
         </div>
-        <div class="card">
-          <div class="tag cyan">macOS (XNU Kernel)</div>
-          <h3>Native Apple Seatbelt SBPL + L7 SNI Proxy</h3>
-          <p>Compiles a strict <code>(version 1) (deny default)</code> Seatbelt profile enforced by Apple's <code>Sandbox.kext</code>, auto-discovers Claude Desktop &amp; Cursor MCP configs, and locks outbound TCP strictly to <code>localhost:&lt;proxy&gt;</code>.</p>
+        <div class="arch-list">
+          <div class="arch-item">
+            <span class="arch-num mono">01</span>
+            <span class="arch-title">Filesystem Isolation</span>
+            <p class="arch-desc">Linux Landlock LSM (syscalls <code>444/445/446</code>, dynamic ABI v1–v8) and macOS Apple XNU Seatbelt (<code>Sandbox.kext</code> deny-by-default SBPL). Explicitly excludes <code>$HOME</code>, <code>~/.ssh</code>, <code>~/.aws</code>, and <code>~/.kube</code>.</p>
+          </div>
+          <div class="arch-item">
+            <span class="arch-num mono">02</span>
+            <span class="arch-title">Syscall &amp; UDP Firewall</span>
+            <p class="arch-desc">Hand-assembled 64-bit cBPF (<code>x86_64</code> and <code>aarch64</code>) enforcing native <code>AUDIT_ARCH</code>, blocking 30 high-risk syscalls (<code>ptrace</code>, <code>bpf</code>, <code>io_uring_*</code>, <code>unshare</code>, <code>mount</code>, <code>keyctl</code>), and stripping <code>SOCK_CLOEXEC</code> to deny UDP/RAW tunneling.</p>
+          </div>
+          <div class="arch-item">
+            <span class="arch-num mono">03</span>
+            <span class="arch-title">L7 Domain + TLS SNI</span>
+            <p class="arch-desc"><code>--allow-domain</code> binds an ephemeral parent proxy and locks the child's kernel TCP ACL exclusively to that loopback port. Parses binary TLS 1.2/1.3 <code>ClientHello</code> SNI pre-upstream and blocks RFC1918 + <code>169.254.0.0/16</code> cloud IMDS SSRF.</p>
+          </div>
+          <div class="arch-item">
+            <span class="arch-num mono">04</span>
+            <span class="arch-title">MCP Proxy &amp; Ledger</span>
+            <p class="arch-desc">Streaming stdio JSON-RPC 2.0 firewall detecting Unicode Tag (<code>U+E0000..7F</code>) steganography, mid-session <code>tools/list</code> SHA-256 rug-pulls, and Base64/Hex/tainted secret exfiltration. Appends to a FIPS 180-4 SHA-256 hash-chained JSONL ledger.</p>
+          </div>
         </div>
       </div>
     </section>
 
-    <section id="compare">
-      <h2>How AEGIS-JAIL Compares</h2>
-      <p class="sec-sub">Measured on real hardware — built for every developer laptop and CI runner.</p>
-      <table>
-        <thead>
-          <tr>
-            <th>Capability</th>
-            <th>AEGIS-JAIL (v3.0)</th>
-            <th>Docker / MicroVMs</th>
-            <th>Python Guardrails</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>Startup Overhead</td>
-            <td class="ok">~1.7 ms (Linux) / ~22 ms (macOS)</td>
-            <td class="warn">150 – 400 ms + daemon</td>
-            <td class="ok">~5 ms</td>
-          </tr>
-          <tr>
-            <td>Blocks Host <code>~/.ssh</code> / <code>~/.aws</code> in Kernel</td>
-            <td class="ok">YES (Landlock / XNU Seatbelt)</td>
-            <td class="ok">YES (volume isolation)</td>
-            <td class="no">NO (userspace only)</td>
-          </tr>
-          <tr>
-            <td>Unbypassable L7 Domain + TLS SNI + Anti-IMDS</td>
-            <td class="ok">YES (built-in 0-dep proxy)</td>
-            <td class="warn">Requires custom sidecar</td>
-            <td class="no">NO</td>
-          </tr>
-          <tr>
-            <td>Streaming MCP Rug-Pull &amp; Unicode Tag Firewall</td>
-            <td class="ok">YES (native stdio bridge)</td>
-            <td class="no">NO</td>
-            <td class="warn">Partial</td>
-          </tr>
-          <tr>
-            <td>Zero Root / Zero Daemon / 1-Command MCP Wrap</td>
-            <td class="ok">YES (<code>aegis-run wrap-mcp</code>)</td>
-            <td class="no">NO</td>
-            <td class="warn">Manual SDK wiring</td>
-          </tr>
-        </tbody>
-      </table>
+    <section id="verification">
+      <div class="sec-grid">
+        <div>
+          <div class="sec-kicker mono">02 / Verification</div>
+          <h2>Measured boundaries, zero container tax.</h2>
+          <p class="sec-note">
+            Every release binary passes live kernel enforcement tests in GitHub Actions across Ubuntu 24.04 x86_64, Ubuntu 24.04 ARM64, and macOS.
+          </p>
+        </div>
+        <div>
+          <table>
+            <thead>
+              <tr>
+                <th>Property</th>
+                <th>AEGIS v3.0</th>
+                <th>Docker / MicroVM</th>
+                <th>Prompt Guardrails</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Startup overhead</td>
+                <td class="strong mono">1.69 ms (Linux) · ~22 ms (macOS)</td>
+                <td class="mono">150–400 ms + daemon</td>
+                <td class="mono">~5 ms</td>
+              </tr>
+              <tr>
+                <td>Kernel FS denial on <code>~/.ssh</code></td>
+                <td class="strong">Landlock / XNU Seatbelt</td>
+                <td>Mount isolation</td>
+                <td>None (userspace)</td>
+              </tr>
+              <tr>
+                <td>Unbypassable L7 Domain + TLS SNI</td>
+                <td class="strong">Built-in, zero crates</td>
+                <td>External sidecar</td>
+                <td>None</td>
+              </tr>
+              <tr>
+                <td>MCP rug-pull &amp; covert DLP</td>
+                <td class="strong">Streaming stdio firewall</td>
+                <td>None</td>
+                <td>Partial</td>
+              </tr>
+              <tr>
+                <td>Root / daemon required</td>
+                <td class="strong">None</td>
+                <td>Daemon / hypervisor</td>
+                <td>None</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
-    <section id="enterprise">
-      <h2>Enterprise Control Plane &amp; Shadow-MCP Fleet Discovery</h2>
-      <p class="sec-sub">
-        Run a self-hosted Control Plane from the same ~650 KB binary to discover unsandboxed Shadow-MCP servers across developer laptops,
-        push <strong>HMAC-SHA256 signed org policies</strong>, monitor live kernel blocks in a dark-mode SOC dashboard, and export tamper-evident SHA-256 SOC2/SIEM ledgers.
-      </p>
-<pre><code># 1. Start the Enterprise Control Plane + live SOC Dashboard (http://127.0.0.1:8787/)
+    <section id="control-plane">
+      <div class="sec-grid">
+        <div>
+          <div class="sec-kicker mono">03 / Control Plane</div>
+          <h2>Fleet governance in the same binary.</h2>
+          <p class="sec-note">
+            Run <code>aegis-run server</code> to discover unsandboxed Shadow-MCP servers across developer machines, distribute HMAC-SHA256 signed org policies, inspect live kernel blocks, and export verifiable SHA-256 ledgers for SOC2 and SIEM.
+          </p>
+        </div>
+        <div>
+<pre><code><span class="c"># 1. Start the self-hosted Control Plane + live SOC Dashboard</span>
 aegis-run server \
   --bind 127.0.0.1:8787 \
   --org-name "Acme Security" \
@@ -282,49 +574,74 @@ aegis-run server \
   --deny-tool exec_shell \
   --ledger ./fleet-ledger.jsonl
 
-# 2. Audit &amp; report Shadow-MCP exposure from any macOS/Linux developer laptop
-aegis-run audit-mcp --control-plane http://127.0.0.1:8787 --org-key "$AEGIS_ORG_KEY"
+<span class="c"># 2. Report Shadow-MCP exposure from macOS/Linux laptops</span>
+aegis-run audit-mcp \
+  --control-plane http://127.0.0.1:8787 \
+  --org-key "$AEGIS_ORG_KEY"
 
-# 3. Run any agent/MCP server under cryptographically verified org policy
-aegis-run --control-plane http://127.0.0.1:8787 --org-key "$AEGIS_ORG_KEY" --allow-read ./repo -- python3 agent.py</code></pre>
+<span class="c"># 3. Execute under cryptographically verified org policy</span>
+aegis-run \
+  --control-plane http://127.0.0.1:8787 \
+  --org-key "$AEGIS_ORG_KEY" \
+  --allow-read ./repo -- python3 agent.py</code></pre>
+        </div>
+      </div>
     </section>
 
     <section id="pilot">
-      <h2>Start Free or Join Our Enterprise Design Partner Pilot</h2>
-      <p class="sec-sub">Open-core licensing designed for rapid engineering adoption and Fortune 500 security governance.</p>
-      <div class="grid-2">
-        <div class="card">
-          <div class="tag green">Open Source · Free Forever</div>
-          <h3>AEGIS-JAIL Core (Apache-2.0)</h3>
-          <p style="margin-bottom:16px;">Full Linux &amp; macOS kernel sandbox, L7 Domain+TLS SNI proxy, MCP JSON-RPC 2.0 firewall, <code>audit-mcp</code> / <code>wrap-mcp</code>, SHA-256 audit ledger, and self-hosted Control Plane.</p>
-          <a class="btn btn-ghost" href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">Get Started on GitHub</a>
+      <div class="sec-grid">
+        <div>
+          <div class="sec-kicker mono">04 / Deployment</div>
+          <h2>Open-core runtime. Enterprise fleet control.</h2>
+          <p class="sec-note">
+            Adopt the runtime in seconds under Apache-2.0, or partner with us directly to roll out fleet-wide MCP governance across 20–500 developer endpoints.
+          </p>
         </div>
-        <div class="card" style="border-color: var(--cyan);">
-          <div class="tag cyan">Enterprise Pilot · Design Partners</div>
-          <h3>Fleet Governance &amp; SIEM Integration</h3>
-          <p style="margin-bottom:16px;">Free 30-day pilot for engineering teams (20–500 devs) running Cursor, Claude Code, or internal MCP servers. Includes 15-min live Shadow-MCP posture audit, signed MDM deployment roadmap, and direct engineering support.</p>
-          <a class="btn btn-primary" href="https://github.com/Inova117/aegis-jail/issues/new?title=Enterprise+Design+Partner+Pilot+Request&amp;body=Team+size%3A+%0APrimary+OS+%28macOS%2FLinux%29%3A+%0AMCP+clients+used+%28Cursor%2FClaude%2FVS+Code%29%3A+%0AContact+email%3A+" target="_blank" rel="noopener">Request 15-Min Fleet Audit</a>
+        <div class="split-2">
+          <div class="col-box">
+            <div class="sec-kicker mono">Open Source</div>
+            <h3>AEGIS Core</h3>
+            <p>Full kernel sandbox, L7 SNI proxy, MCP firewall, <code>wrap-mcp</code>, and self-hosted Control Plane.</p>
+            <ul class="col-list mono">
+              <li>Apache-2.0 license</li>
+              <li>Linux x86_64, ARM64 &amp; macOS</li>
+              <li>SHA-256 tamper-evident ledger</li>
+            </ul>
+            <a class="btn btn-outline" href="https://github.com/Inova117/aegis-jail/releases/tag/v3.0.0" target="_blank" rel="noopener">Download v3.0.0</a>
+          </div>
+          <div class="col-box">
+            <div class="sec-kicker mono">Design Partners · 30-Day Pilot</div>
+            <h3>AEGIS Enterprise</h3>
+            <p>Direct engineering partnership for security teams securing Cursor, Claude Code, and internal MCP fleets.</p>
+            <ul class="col-list mono">
+              <li>Live Shadow-MCP posture audit</li>
+              <li>MDM rollout &amp; signed policy bundles</li>
+              <li>SIEM / Slack / Okta roadmap input</li>
+            </ul>
+            <a class="btn btn-solid" href="https://github.com/Inova117/aegis-jail/issues/new?title=Enterprise+Design+Partner+Pilot&amp;body=Team+size%3A+%0APlatforms+%28macOS%2FLinux%29%3A+%0AMCP+clients+%28Cursor%2FClaude%2FVS+Code%29%3A+%0AContact+email%3A+" target="_blank" rel="noopener">Request 15-Min Audit</a>
+          </div>
         </div>
       </div>
     </section>
+  </main>
 
-    <footer>
-      <div>AEGIS-JAIL v3.0.0 · Apache-2.0 License · Built in zero-dependency Rust.</div>
-      <div>
-        <a href="https://github.com/Inova117/aegis-jail">GitHub</a> ·
-        <a href="https://github.com/Inova117/aegis-jail/releases">Releases</a> ·
-        <a href="https://github.com/Inova117/aegis-jail/blob/main/SECURITY.md">Security Policy</a>
-      </div>
-    </footer>
-  </div>
+  <footer class="wrap mono">
+    <div>AEGIS · Apache-2.0 · Zero-Dependency Rust</div>
+    <div class="foot-links">
+      <a href="https://github.com/Inova117/aegis-jail" target="_blank" rel="noopener">GitHub</a>
+      <a href="https://github.com/Inova117/aegis-jail/releases" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/Inova117/aegis-jail/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
+      <a href="https://github.com/Inova117/aegis-jail/actions" target="_blank" rel="noopener">Live CI</a>
+    </div>
+  </footer>
 
   <script>
-    function copyInstall() {
-      const text = document.getElementById('installCmd').textContent;
-      navigator.clipboard.writeText(text).then(() => {
-        const btn = document.querySelector('.copy-btn');
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = 'Copy'; }, 1800);
+    function copyCmd() {
+      const cmd = "curl -fsSL https://raw.githubusercontent.com/Inova117/aegis-jail/main/get.sh | sh";
+      navigator.clipboard.writeText(cmd).then(() => {
+        const b = document.querySelector(".copy-btn");
+        b.textContent = "Copied";
+        setTimeout(() => { b.textContent = "Copy"; }, 1600);
       });
     }
   </script>
